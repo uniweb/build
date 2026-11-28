@@ -463,8 +463,72 @@ function mappingWarnings(line, id, key, { scoped, scope, declared, sending }) {
 }
 
 /**
- * `blueprintWarnings` for the site at `siteRoot`, reading what it needs: the file, `site.yml` and the
- * site's foundations — `[]` when it has no blueprint, or one that names no type.
+ * ⭐ A LINE'S MAPPING FITS ITS CHANNEL, AND A PUSH REFUSES ONE THAT DOESN'T [Diego, 2026-11-28: "yes,
+ * have the push refuse a mismatched mapping"]. Each channel writes through one kind of mapping
+ * [backend, 2026-11-28]: a `feed` serves an outbound `list`, an `email` or `http`
+ * line sends an outbound `document`, and a `hook` writes what the other system posts through an
+ * inbound `list`. A line naming another would install switched off on the site's backend and could
+ * never be switched on there, so its developer meets it at the push and at the build instead. A
+ * `file` line is not judged: no kind is set for it.
+ */
+export const MAPPING_FITS = Object.freeze({
+  feed: Object.freeze({ direction: 'out', shape: 'list' }),
+  email: Object.freeze({ direction: 'out', shape: 'document' }),
+  http: Object.freeze({ direction: 'out', shape: 'document' }),
+  hook: Object.freeze({ direction: 'in', shape: 'list' }),
+})
+
+/**
+ * Each integration line whose mapping doesn't fit its channel (`MAPPING_FITS`), in words — `[]` when
+ * none. Only a mapping a foundation here declares is judged, and only by what it states: one read
+ * nowhere here, another scope's, is the backend's, and a mapping that leaves out its `direction` or
+ * `shape`, both required, is refused by `register` for that.
+ *
+ * @param {object|null} blueprint - a checked blueprint (`refuseUnreadableBlueprint`)
+ * @param {{ scope: string|null, fits: Map<string, { direction: string|null, shape: string|null }>|null|undefined }} p
+ * @returns {string[]}
+ */
+export function mappingMisfits(blueprint, { scope = null, fits } = {}) {
+  if (!isMap(blueprint) || !isMap(blueprint.integrations) || !fits) return []
+  const out = []
+  for (const [id, line] of Object.entries(blueprint.integrations)) {
+    if (!isMap(line) || typeof line.mapping !== 'string') continue
+    const want = MAPPING_FITS[line.channel]
+    const has = want ? fits.get(qualifyRef(line.mapping, scope)) : null
+    if (!has) continue
+    const wrong = []
+    if (typeof has.direction === 'string' && has.direction !== want.direction) wrong.push(`goes \`direction: ${has.direction}\``)
+    if (typeof has.shape === 'string' && has.shape !== want.shape) wrong.push(`is \`shape: ${has.shape}\``)
+    if (!wrong.length) continue
+    const article = line.channel === 'email' || line.channel === 'http' ? 'an' : 'a'
+    out.push(
+      `\`integrations.${id}.mapping\`: ${article} \`${line.channel}\` integration takes an ${want.direction === 'in' ? 'inbound' : 'outbound'} ` +
+        `\`${want.shape}\` mapping, and \`${line.mapping}\` ${wrong.join(' and ')}. A backend would install the line switched off, ` +
+        'and it could never be switched on.'
+    )
+  }
+  return out
+}
+
+/**
+ * Stop on the misfits `mappingMisfits` found, naming each.
+ *
+ * @param {string[]} misfits
+ * @throws {Error} when there is one
+ */
+export function refuseMisfitMappings(misfits) {
+  if (!misfits?.length) return
+  throw new Error(
+    misfits.length === 1
+      ? `[uniweb] ${BLUEPRINT_FILE}: ${misfits[0]}`
+      : `[uniweb] ${BLUEPRINT_FILE} has integrations whose mapping doesn't fit the channel:\n${misfits.map((m) => `  - ${m}`).join('\n')}`
+  )
+}
+
+/**
+ * What the site at `siteRoot`'s blueprint warns of (`blueprintWarnings`), and the integration lines
+ * whose mapping doesn't fit the channel (`mappingMisfits`), from one reading of the file, `site.yml`
+ * and the site's foundations — each `[]` when it has no blueprint, or one that names no type.
  *
  * @param {string} siteRoot
  * @param {object} [opts]
@@ -473,14 +537,30 @@ function mappingWarnings(line, id, key, { scoped, scope, declared, sending }) {
  * @param {object} [opts.siteYml] - `site.yml`, already read
  * @param {object|null} [opts.primary] - the site's foundation's schema, already read
  * @param {boolean} [opts.sending] - whether a push is about to send it (`blueprintWarnings`)
- * @returns {Promise<string[]>}
+ * @returns {Promise<{ warnings: string[], misfits: string[] }>}
  */
-export async function siteBlueprintWarnings(siteRoot, { scope = null, foundationDir, siteYml, primary, sending = false } = {}) {
+export async function siteBlueprintChecks(siteRoot, { scope = null, foundationDir, siteYml, primary, sending = false } = {}) {
   const blueprint = readBlueprint(siteRoot)
-  if (!isMap(blueprint) || ![...TYPE_KEYS, 'integrations'].some((key) => isMap(blueprint[key]) && Object.keys(blueprint[key]).length)) return []
+  if (!isMap(blueprint) || ![...TYPE_KEYS, 'integrations'].some((key) => isMap(blueprint[key]) && Object.keys(blueprint[key]).length)) {
+    return { warnings: [], misfits: [] }
+  }
   const yml = siteYml ?? readSiteYml(siteRoot)
   const declared = await siteDeclaredTypes(siteRoot, yml, { scope, foundationDir, primary })
-  return blueprintWarnings(blueprint, { scope, declared, sending })
+  return {
+    warnings: blueprintWarnings(blueprint, { scope, declared, sending }),
+    misfits: mappingMisfits(blueprint, { scope, fits: declared.fits }),
+  }
+}
+
+/**
+ * `blueprintWarnings` for the site at `siteRoot` (`siteBlueprintChecks`, its warnings alone).
+ *
+ * @param {string} siteRoot
+ * @param {object} [opts] - as `siteBlueprintChecks`
+ * @returns {Promise<string[]>}
+ */
+export async function siteBlueprintWarnings(siteRoot, opts = {}) {
+  return (await siteBlueprintChecks(siteRoot, opts)).warnings
 }
 
 function readSiteYml(siteRoot) {
@@ -530,14 +610,25 @@ function backendModelsRendered(schema) {
  * @param {string} [opts.foundationDir] - the site's foundation, when a push was handed its folder
  * @param {object|null} [opts.primary] - the site's foundation's schema, already read by the caller
  *        (the static build's `foundationSections`)
- * @returns {Promise<{ types: Set<string>|null, mappings: Set<string>|null, vendors: Map<string, Set<string>>|null, unread: string[] }>}
+ * @returns {Promise<{ types: Set<string>|null, mappings: Set<string>|null, vendors: Map<string, Set<string>>|null, fits: Map<string, { direction: string|null, shape: string|null }>, unread: string[] }>}
  *          `mappings`: the mappings they define, in full; `vendors`: the compute files they carry, in
  *          full → the functions each exports (empty when a library's could not be read); each null
- *          when `types` is
+ *          when `types` is. `fits`: each mapping read here, in full → its `direction` and `shape`,
+ *          never null, since a mapping read declares them whatever else could not be read
  */
 export async function siteDeclaredTypes(siteRoot, siteYml, { scope = null, foundationDir, primary } = {}) {
   const types = new Set()
   const mappings = new Set()
+  // Each mapping in full → its `direction` and `shape`, as its foundation declares it: what a line's
+  // channel takes is judged from these (`mappingMisfits`).
+  const fits = new Map()
+  const addMappings = (schema, at) => {
+    for (const [ref, decl] of Object.entries(schema._mappings || {})) {
+      const full = qualifyRef(ref, at)
+      mappings.add(full)
+      fits.set(full, { direction: decl?.direction ?? null, shape: decl?.shape ?? null })
+    }
+  }
   const vendors = new Map()
   const addVendors = (schema, at) => {
     for (const [ref, v] of Object.entries(schema._compute || {})) vendors.set(qualifyRef(ref, at), new Set(v?.exports || []))
@@ -552,7 +643,7 @@ export async function siteDeclaredTypes(siteRoot, siteYml, { scope = null, found
     else {
       for (const ref of Object.keys(schema.dataSchemas || {})) types.add(qualifyRef(ref, scope))
       for (const ref of backendModelsRendered(schema)) types.add(ref)
-      for (const ref of Object.keys(schema._mappings || {})) mappings.add(qualifyRef(ref, scope))
+      addMappings(schema, scope)
       addVendors(schema, scope)
     }
   }
@@ -578,13 +669,15 @@ export async function siteDeclaredTypes(siteRoot, siteYml, { scope = null, found
       types.add(qualifyRef(ref, extScope))
     }
     for (const ref of backendModelsRendered(schema)) types.add(ref)
-    for (const ref of Object.keys(schema._mappings || {})) mappings.add(qualifyRef(ref, extScope))
+    addMappings(schema, extScope)
     addVendors(schema, extScope)
   }
   return {
     types: unread.length ? null : types,
     mappings: unread.length ? null : mappings,
     vendors: unread.length ? null : vendors,
+    // Kept whatever else could not be read: what a mapping read here declares stands on its own.
+    fits,
     unread,
   }
 }

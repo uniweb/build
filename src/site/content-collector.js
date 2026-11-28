@@ -50,7 +50,7 @@ import { noteSectionFile, rewriteFileLinks } from './file-links.js'
 import { valuesCutByComment } from '../utils/yaml-comment-trap.js'
 import { parseGrid } from '@uniweb/schemas/grid'
 import { runtimeServicesConfig, refuseRetiredServiceKeys, refuseUnreadableServices } from '../uwx/services-request.js'
-import { readBlueprint, refuseUnreadableBlueprint, siteBlueprintWarnings } from '../uwx/blueprint.js'
+import { readBlueprint, refuseUnreadableBlueprint, siteBlueprintChecks, refuseMisfitMappings } from '../uwx/blueprint.js'
 import { siteSelfScope } from '../uwx/self-scope.js'
 import { refuseUnreadableAddress } from './site-address.js'
 import { warnOutsideVocabulary } from './vocabulary-warnings.js'
@@ -2697,14 +2697,19 @@ export async function collectSiteContent(sitePath, options = {}) {
   // and then left out of everything the build writes, since no page reads it.
   const blueprint = readBlueprint(sitePath)
   refuseUnreadableBlueprint(blueprint, { siteYml: siteConfig })
-  // ⭐ Each said once a process, as the dev server's other notes about a file that seldom changes:
-  // it collects the site again on every edit.
-  if (blueprint && warnBlueprint) {
+  // ⭐ Its warnings are each said once a process, as the dev server's other notes about a file that
+  // seldom changes: it collects the site again on every edit. ⛔ A line whose mapping doesn't fit its
+  // channel is refused on every collect, as a push refuses it [Diego, 2026-11-28] (`mappingMisfits`).
+  if (blueprint) {
     const scope = await siteSelfScope(sitePath)
-    for (const line of await siteBlueprintWarnings(sitePath, { scope, siteYml: siteConfig, primary: sectionTypes })) {
-      if (saidOfBlueprint.has(line)) continue
-      saidOfBlueprint.add(line)
-      console.warn(`[content-collector] ${line}`)
+    const { warnings: said, misfits } = await siteBlueprintChecks(sitePath, { scope, siteYml: siteConfig, primary: sectionTypes })
+    refuseMisfitMappings(misfits)
+    if (warnBlueprint) {
+      for (const line of said) {
+        if (saidOfBlueprint.has(line)) continue
+        saidOfBlueprint.add(line)
+        console.warn(`[content-collector] ${line}`)
+      }
     }
   }
 

@@ -27,7 +27,7 @@ import { fileRecordUploads } from './file-records.js'
 import { locatedMediaSink } from './located-media.js'
 import { buildFolderEntity } from './folder.js'
 import { siteProjectToDocument } from './site.js'
-import { siteBlueprintWarnings } from './blueprint.js'
+import { siteBlueprintChecks, refuseMisfitMappings } from './blueprint.js'
 import { siteSourceLocale } from './source-locale.js'
 import { siteSelfScope, refuseOrgOption } from './self-scope.js'
 import { stampUnitUuids, collectUnitUuids, computeUnitHashes } from './site-diff.js'
@@ -546,7 +546,13 @@ export async function emitSyncPackages(siteRoot, opts = {}) {
   if (media) warnings.push(...media.warnings)
   // ⭐ What a backend started from the site would leave out of its blueprint, said while the author is
   // still at the file. Never a refusal: the backend leaves such a line out and says so (`./blueprint.js`).
-  if (includeSite) warnings.push(...(await siteBlueprintWarnings(siteRoot, { scope, foundationDir: opts.foundationDir, sending: true })))
+  // ⛔ But a line whose mapping doesn't fit its channel is refused here, before the push sends the
+  // site [Diego, 2026-11-28]: a backend would install it switched off for good (`mappingMisfits`).
+  if (includeSite) {
+    const { warnings: said, misfits } = await siteBlueprintChecks(siteRoot, { scope, foundationDir: opts.foundationDir, sending: true })
+    refuseMisfitMappings(misfits)
+    warnings.push(...said)
+  }
   const localAssetSet = new Set()
   const colocatedSeen = new Set()
   const collectFrom = (doc, taken = null) =>

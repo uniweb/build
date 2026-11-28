@@ -22,6 +22,7 @@ import {
   blueprintForWire,
   blueprintFromWire,
   blueprintWarnings,
+  mappingMisfits,
   siteDeclaredTypes,
   writePulledBlueprint,
   sameBlueprint,
@@ -655,5 +656,82 @@ describe('a team the backend keeps by condition — `joins`', () => {
     expect(blueprintWarnings({ teams: { t: { joins: { holds: ['@/membership', '@/memebrship'] } } } }, { scope: '@acme', declared })).toEqual([
       expect.stringMatching(/^blueprint\.yml: `teams\.t\.joins\.holds` names `@\/memebrship`, a type none of this site's foundations declares/),
     ])
+  })
+})
+
+// ⭐ A line's mapping fits its channel [Diego, 2026-11-28: "yes, have the push refuse a mismatched
+// mapping"]: a feed serves an outbound `list`, an email or http line sends an outbound `document`, a
+// hook writes what the other system posts through an inbound `list`. A push and a build refuse a
+// misfit, naming the line; a `file` line, and a mapping read nowhere here, are not judged.
+describe('integrations — a mapping that fits its channel', () => {
+  const fits = new Map([
+    ['@acme/out-list', { direction: 'out', shape: 'list' }],
+    ['@acme/out-doc', { direction: 'out', shape: 'document' }],
+    ['@acme/in-list', { direction: 'in', shape: 'list' }],
+    ['@acme/in-doc', { direction: 'in', shape: 'document' }],
+  ])
+  const line = (channel, trigger, mapping) => ({ mapping, channel, trigger })
+  /** A mapping file a foundation can register: `@/vehicle` is the fixture foundation's own type. */
+  const MAPPING = (direction, shape) =>
+    `model: '@/vehicle'\ndirection: ${direction}\nshape: ${shape}\nformat: { type: csv }\nkey: id\nfields:\n  - { title: identity.title }\n`
+
+  it('takes each channel with the mapping it writes through, and leaves a file line and an unread mapping alone', () => {
+    const blueprint = {
+      integrations: {
+        a: line('feed', 'on_fetch', '@/out-list'),
+        b: line('email', 'on_create', '@/out-doc'),
+        c: line('http', 'on_match', '@/out-doc'),
+        d: line('hook', 'on_event', '@/in-list'),
+        e: line('file', 'manual', '@/in-doc'),
+        f: line('hook', 'on_event', '@other/read-nowhere-here'),
+      },
+    }
+    expect(mappingMisfits(blueprint, { scope: '@acme', fits })).toEqual([])
+  })
+
+  it('names each line whose mapping goes the wrong way, holds the wrong amount, or both', () => {
+    const blueprint = {
+      integrations: {
+        a: line('feed', 'on_fetch', '@/in-list'),
+        b: line('http', 'on_create', '@/out-list'),
+        c: line('hook', 'on_event', '@/out-doc'),
+      },
+    }
+    expect(mappingMisfits(blueprint, { scope: '@acme', fits })).toEqual([
+      expect.stringMatching(/^`integrations\.a\.mapping`: a `feed` integration takes an outbound `list` mapping, and `@\/in-list` goes `direction: in`\./),
+      expect.stringMatching(/^`integrations\.b\.mapping`: an `http` integration takes an outbound `document` mapping, and `@\/out-list` is `shape: list`\./),
+      expect.stringMatching(/^`integrations\.c\.mapping`: a `hook` integration takes an inbound `list` mapping, and `@\/out-doc` goes `direction: out` and is `shape: document`\./),
+    ])
+  })
+
+  it('judges a mapping only by what it states: one with no `direction` or `shape` is register\'s to refuse', () => {
+    const partial = new Map([['@acme/no-shape', { direction: 'in', shape: null }], ['@acme/no-direction', { direction: null, shape: 'document' }]])
+    const blueprint = { integrations: { a: line('hook', 'on_event', '@/no-shape'), b: line('hook', 'on_event', '@/no-direction') } }
+    expect(mappingMisfits(blueprint, { scope: '@acme', fits: partial })).toEqual([
+      expect.stringMatching(/^`integrations\.b\.mapping`: a `hook` integration takes an inbound `list` mapping, and `@\/no-direction` is `shape: document`\./),
+    ])
+  })
+
+  it("reads each mapping a local foundation declares, with its direction and shape, whatever else it couldn't read", async () => {
+    makeSite({ blueprint: null })
+    w('fdn/mappings/stock-arrivals.yml', MAPPING('in', 'list'))
+    const declared = await siteDeclaredTypes(SITE, yaml.load(read('site/site.yml')), { scope: '@acme' })
+    expect(declared.fits.get('@acme/stock-arrivals')).toEqual({ direction: 'in', shape: 'list' })
+    const withUnread = { ...yaml.load(read('site/site.yml')), extensions: ['https://cdn.example.com/fx/entry.js'] }
+    const partly = await siteDeclaredTypes(SITE, withUnread, { scope: '@acme' })
+    expect(partly.types).toBe(null)
+    expect(partly.fits.get('@acme/stock-arrivals')).toEqual({ direction: 'in', shape: 'list' })
+  })
+
+  it('⭐ a push and a build refuse a hook line over an outbound mapping, and take it over an inbound one', async () => {
+    makeSite({ blueprint: "integrations:\n  stock-arrivals: { label: Arrivals, mapping: '@/stock-arrivals', channel: hook, trigger: on_event }\n" })
+    w('fdn/mappings/stock-arrivals.yml', MAPPING('out', 'list'))
+    const said = /`integrations\.stock-arrivals\.mapping`: a `hook` integration takes an inbound `list` mapping, and `@\/stock-arrivals` goes `direction: out`/
+    await expect(emitSyncPackages(SITE, { backend: BACKEND })).rejects.toThrow(said)
+    await expect(collectSiteContent(SITE)).rejects.toThrow(said)
+    // CONTROL: the same line over an inbound `list` mapping is taken by both.
+    w('fdn/mappings/stock-arrivals.yml', MAPPING('in', 'list'))
+    await expect(emitSyncPackages(SITE, { backend: BACKEND })).resolves.toBeTruthy()
+    await expect(collectSiteContent(SITE)).resolves.toBeTruthy()
   })
 })

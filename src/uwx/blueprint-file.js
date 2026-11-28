@@ -44,9 +44,9 @@ const JOIN_KINDS = Object.freeze(['holds'])
 
 /**
  * An integration line, as a backend takes it. Refused here exactly as a backend refuses it, and no
- * more, as far as the line goes: a line this takes, a backend takes. What the line's mapping says is
- * the backend's to check against the mapping registered with the foundation, since this reads no
- * mapping: a `hook`'s mapping must go `direction: in`.
+ * more, as far as the line goes: a line this takes, a backend takes. Whether its mapping fits its
+ * channel needs the foundation's mappings, which this light module doesn't read: `./blueprint.js`
+ * judges it (`mappingMisfits`), and a push and a build refuse a misfit there [Diego, 2026-11-28].
  */
 const INTEGRATION_KEYS = Object.freeze(['label', 'mapping', 'channel', 'trigger', 'filter', 'enabled', 'reply', 'reply_about', 'vendor'])
 /**
