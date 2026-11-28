@@ -669,6 +669,7 @@ describe('integrations — a mapping that fits its channel', () => {
     ['@acme/out-doc', { direction: 'out', shape: 'document' }],
     ['@acme/in-list', { direction: 'in', shape: 'list' }],
     ['@acme/in-doc', { direction: 'in', shape: 'document' }],
+    ['@acme/in-set', { direction: 'in', shape: 'set' }],
   ])
   const line = (channel, trigger, mapping) => ({ mapping, channel, trigger })
   /** A mapping file a foundation can register: `@/vehicle` is the fixture foundation's own type. */
@@ -701,6 +702,17 @@ describe('integrations — a mapping that fits its channel', () => {
       expect.stringMatching(/^`integrations\.a\.mapping`: a `feed` integration takes an outbound `list` mapping, and `@\/in-list` goes `direction: in`\./),
       expect.stringMatching(/^`integrations\.b\.mapping`: an `http` integration takes an outbound `document` mapping, and `@\/out-list` is `shape: list`\./),
       expect.stringMatching(/^`integrations\.c\.mapping`: a `hook` integration takes an inbound `list` mapping, and `@\/out-doc` goes `direction: out` and is `shape: document`\./),
+    ])
+  })
+
+  it("takes an http line's reply through an inbound document or list, and names one that goes out or reads a set", () => {
+    const http = (reply) => ({ ...line('http', 'on_change', '@/out-doc'), reply })
+    const fitting = { integrations: { a: http('@/in-doc'), b: http('@/in-list') } }
+    expect(mappingMisfits(fitting, { scope: '@acme', fits })).toEqual([])
+    const blueprint = { integrations: { c: http('@/out-doc'), d: http('@/in-set') } }
+    expect(mappingMisfits(blueprint, { scope: '@acme', fits })).toEqual([
+      expect.stringMatching(/^`integrations\.c\.reply`: an `http` integration reads its answer through an inbound `document` or `list` mapping, and `@\/out-doc` goes `direction: out`\. Name one that fits\.$/),
+      expect.stringMatching(/^`integrations\.d\.reply`: an `http` integration reads its answer through an inbound `document` or `list` mapping, and `@\/in-set` is `shape: set`\. Name one that fits\.$/),
     ])
   })
 

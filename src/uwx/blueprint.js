@@ -465,24 +465,27 @@ function mappingWarnings(line, id, key, { scoped, scope, declared, sending }) {
 /**
  * ⭐ A LINE'S MAPPING FITS ITS CHANNEL, AND A PUSH REFUSES ONE THAT DOESN'T [Diego, 2026-11-28: "yes,
  * have the push refuse a mismatched mapping"]. Each channel writes through one kind of mapping
- * [backend, 2026-11-28]: a `feed` serves an outbound `list`, an `email` or `http`
- * line sends an outbound `document`, and a `hook` writes what the other system posts through an
- * inbound `list`. A line naming another would install switched off on the site's backend and could
- * never be switched on there, so its developer meets it at the push and at the build instead. A
- * `file` line is not judged: no kind is set for it.
+ * [backend, 2026-11-28]: a `feed` serves an outbound `list`, an `email` or `http` line sends an
+ * outbound `document`, and a `hook` writes what the other system posts through an inbound `list`. A
+ * `file` line takes any mapping, an inbound one importing and an outbound one exporting, so it is not
+ * judged. An `http` line's `reply` reads the answer through an inbound `document` or `list`, never a
+ * `set`. A backend's push refuses a misfit too, against the mappings as registered: this names it
+ * before anything is sent, and at the build.
  */
-export const MAPPING_FITS = Object.freeze({
-  feed: Object.freeze({ direction: 'out', shape: 'list' }),
-  email: Object.freeze({ direction: 'out', shape: 'document' }),
-  http: Object.freeze({ direction: 'out', shape: 'document' }),
-  hook: Object.freeze({ direction: 'in', shape: 'list' }),
+const fit = (direction, shapes) => Object.freeze({ direction, shapes: Object.freeze(shapes) })
+const CHANNEL_FITS = Object.freeze({
+  feed: fit('out', ['list']),
+  email: fit('out', ['document']),
+  http: fit('out', ['document']),
+  hook: fit('in', ['list']),
 })
+const REPLY_FIT = fit('in', ['document', 'list'])
 
 /**
- * Each integration line whose mapping doesn't fit its channel (`MAPPING_FITS`), in words — `[]` when
- * none. Only a mapping a foundation here declares is judged, and only by what it states: one read
- * nowhere here, another scope's, is the backend's, and a mapping that leaves out its `direction` or
- * `shape`, both required, is refused by `register` for that.
+ * Each integration line whose mapping doesn't fit its channel, or whose `reply` doesn't fit a reply,
+ * in words — `[]` when none. Only a mapping a foundation here declares is judged, and only by what it
+ * states: one read nowhere here, another scope's, is the backend's, and a mapping that leaves out its
+ * `direction` or `shape`, both required, is refused by `register` for that.
  *
  * @param {object|null} blueprint - a checked blueprint (`refuseUnreadableBlueprint`)
  * @param {{ scope: string|null, fits: Map<string, { direction: string|null, shape: string|null }>|null|undefined }} p
@@ -492,20 +495,25 @@ export function mappingMisfits(blueprint, { scope = null, fits } = {}) {
   if (!isMap(blueprint) || !isMap(blueprint.integrations) || !fits) return []
   const out = []
   for (const [id, line] of Object.entries(blueprint.integrations)) {
-    if (!isMap(line) || typeof line.mapping !== 'string') continue
-    const want = MAPPING_FITS[line.channel]
-    const has = want ? fits.get(qualifyRef(line.mapping, scope)) : null
-    if (!has) continue
-    const wrong = []
-    if (typeof has.direction === 'string' && has.direction !== want.direction) wrong.push(`goes \`direction: ${has.direction}\``)
-    if (typeof has.shape === 'string' && has.shape !== want.shape) wrong.push(`is \`shape: ${has.shape}\``)
-    if (!wrong.length) continue
+    if (!isMap(line)) continue
     const article = line.channel === 'email' || line.channel === 'http' ? 'an' : 'a'
-    out.push(
-      `\`integrations.${id}.mapping\`: ${article} \`${line.channel}\` integration takes an ${want.direction === 'in' ? 'inbound' : 'outbound'} ` +
-        `\`${want.shape}\` mapping, and \`${line.mapping}\` ${wrong.join(' and ')}. A backend would install the line switched off, ` +
-        'and it could never be switched on.'
-    )
+    const judged = [
+      ['mapping', CHANNEL_FITS[line.channel], `${article} \`${line.channel}\` integration takes`],
+      ['reply', line.channel === 'http' ? REPLY_FIT : null, 'an `http` integration reads its answer through'],
+    ]
+    for (const [key, want, says] of judged) {
+      const ref = line[key]
+      const has = want && typeof ref === 'string' ? fits.get(qualifyRef(ref, scope)) : null
+      if (!has) continue
+      const wrong = []
+      if (typeof has.direction === 'string' && has.direction !== want.direction) wrong.push(`goes \`direction: ${has.direction}\``)
+      if (typeof has.shape === 'string' && !want.shapes.includes(has.shape)) wrong.push(`is \`shape: ${has.shape}\``)
+      if (!wrong.length) continue
+      out.push(
+        `\`integrations.${id}.${key}\`: ${says} an ${want.direction === 'in' ? 'inbound' : 'outbound'} ` +
+          `${want.shapes.map((shape) => `\`${shape}\``).join(' or ')} mapping, and \`${ref}\` ${wrong.join(' and ')}. Name one that fits.`
+      )
+    }
   }
   return out
 }

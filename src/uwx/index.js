@@ -161,7 +161,6 @@ export {
   siteBlueprintChecks,
   siteDeclaredTypes,
   // An integration line whose mapping doesn't fit its channel, which a push and a build refuse.
-  MAPPING_FITS,
   mappingMisfits,
   refuseMisfitMappings,
   // What a push sends and a site holds, compared as a pull compares them: the CLI says from these

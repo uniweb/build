@@ -547,7 +547,8 @@ export async function emitSyncPackages(siteRoot, opts = {}) {
   // ⭐ What a backend started from the site would leave out of its blueprint, said while the author is
   // still at the file. Never a refusal: the backend leaves such a line out and says so (`./blueprint.js`).
   // ⛔ But a line whose mapping doesn't fit its channel is refused here, before the push sends the
-  // site [Diego, 2026-11-28]: a backend would install it switched off for good (`mappingMisfits`).
+  // site [Diego, 2026-11-28], as the backend's push refuses it against the mappings as registered
+  // (`mappingMisfits`).
   if (includeSite) {
     const { warnings: said, misfits } = await siteBlueprintChecks(siteRoot, { scope, foundationDir: opts.foundationDir, sending: true })
     refuseMisfitMappings(misfits)
