@@ -455,6 +455,9 @@ describe('integrations', () => {
         mapping: '@/submission-to-grader', channel: 'http', trigger: 'on_change',
         reply: '@/grade-back', reply_about: 'identity.submission',
       },
+      // A hook: the other system posts its events to the integration's own address, each written
+      // through the line's inbound mapping. No `enabled`: it starts off until its key is set.
+      'stock-arrivals': { label: 'Arrivals from inventory', mapping: '@/stock-arrivals', channel: 'hook', trigger: 'on_event' },
     },
   }
   const WIRE_I = {
@@ -463,6 +466,7 @@ describe('integrations', () => {
       'dms-sold': { ...FILE.integrations['dms-sold'], mapping: '@acme/vehicle-to-dms' },
       'by-hand': FILE.integrations['by-hand'],
       'auto-grade': { ...FILE.integrations['auto-grade'], mapping: '@acme/submission-to-grader', reply: '@acme/grade-back' },
+      'stock-arrivals': { ...FILE.integrations['stock-arrivals'], mapping: '@acme/stock-arrivals' },
     },
   }
 
@@ -486,6 +490,10 @@ describe('integrations', () => {
         j: { mapping: '@/x', channel: 'http', trigger: 'on_create', reply_about: 'identity.x' },
         k: { mapping: '@/x', channel: 'http', trigger: 'on_create', reply: '@/y', reply_about: 'submission' },
         l: { mapping: '@/x', channel: 'http', trigger: 'on_create', reply: 'y' },
+        m: { mapping: '@/x', channel: 'hook', trigger: 'on_change' },
+        n: { mapping: '@/x', channel: 'http', trigger: 'on_event' },
+        o: { mapping: '@/x', channel: 'hook', trigger: 'on_event', enabled: true },
+        p: { mapping: '@/x', channel: 'hook', trigger: 'on_event', enabled: false },
       },
     })
     expect(found).toEqual([
@@ -502,6 +510,10 @@ describe('integrations', () => {
       expect.stringMatching(/^`integrations\.j\.reply_about` names a field of the reply's type, so it goes with a `reply`/),
       expect.stringMatching(/^`integrations\.k\.reply_about` is a field of the reply's type, `section\.field`/),
       expect.stringMatching(/^`integrations\.l\.reply` names no mapping/),
+      expect.stringMatching(/^`integrations\.m`: a `hook` integration's trigger is one of `on_event` — not `on_change`/),
+      expect.stringMatching(/^`integrations\.n`: a `http` integration's trigger is one of .* — not `on_event`/),
+      expect.stringMatching(/^`integrations\.o\.enabled`: a `hook` integration starts switched off/),
+      expect.stringMatching(/^`integrations\.p\.enabled`: a `hook` integration starts switched off/),
     ])
   })
 

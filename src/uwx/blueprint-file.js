@@ -43,8 +43,10 @@ const TEAM_KEYS = Object.freeze(['label', 'joins'])
 const JOIN_KINDS = Object.freeze(['holds'])
 
 /**
- * An integration line, as a backend takes it. Refused here exactly as a backend refuses them, and no
- * more: a line this takes, a backend takes.
+ * An integration line, as a backend takes it. Refused here exactly as a backend refuses it, and no
+ * more, as far as the line goes: a line this takes, a backend takes. What the line's mapping says is
+ * the backend's to check against the mapping registered with the foundation, since this reads no
+ * mapping: a `hook`'s mapping must go `direction: in`.
  */
 const INTEGRATION_KEYS = Object.freeze(['label', 'mapping', 'channel', 'trigger', 'filter', 'enabled', 'reply', 'reply_about', 'vendor'])
 /**
@@ -57,15 +59,24 @@ const VENDOR_FN = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 const REPLYING = 'http'
 /** `reply_about`: a field of the reply's type, `section.field`. */
 const SECTION_FIELD = /^[^.\s]+\.[^.\s]+$/
-const CHANNELS = Object.freeze(['file', 'feed', 'email', 'http'])
-const TRIGGERS = Object.freeze(['manual', 'on_fetch', 'on_create', 'on_match', 'on_change'])
+const CHANNELS = Object.freeze(['file', 'feed', 'email', 'http', 'hook'])
+const TRIGGERS = Object.freeze(['manual', 'on_fetch', 'on_create', 'on_match', 'on_change', 'on_event'])
 /** Each channel → the triggers it pairs with. */
 const PAIRS = Object.freeze({
   file: ['manual'],
   feed: ['on_fetch'],
   email: ['on_create', 'on_match', 'on_change', 'manual'],
   http: ['on_create', 'on_match', 'on_change', 'manual'],
+  // The other system posts its events to the integration's own address on the site's backend, and
+  // each one is written through the line's mapping: `on_event` is the hook's one trigger, and no
+  // other channel's.
+  hook: ['on_event'],
 })
+/**
+ * The channel whose line takes no `enabled` at all: a hook starts switched off whatever the file
+ * says, since its signing key is its owner's to set first.
+ */
+const KEYED = 'hook'
 /**
  * The channels a line may switch on with `enabled: true` — and an `http` line that names a `vendor:`,
  * which has no address for its owner to give first.
@@ -401,7 +412,12 @@ function integrationProblems(integrations) {
       found.push(`\`${at}.filter\` is a map — \`filter: { where: { status: sold } }\` — not ${described(line.filter)}.`)
     }
     if ('enabled' in line) {
-      if (line.enabled !== true) {
+      if (channelOk && line.channel === KEYED) {
+        found.push(
+          `\`${at}.enabled\`: a \`${KEYED}\` integration starts switched off, whatever the file says, and its owner switches it on ` +
+            'in the Solution Owner Console once its signing key is set. Leave `enabled` out.'
+        )
+      } else if (line.enabled !== true) {
         found.push(
           typeof line.enabled === 'string' && SWITCH_WORDS.test(line.enabled.trim())
             ? `\`${at}.enabled\` is the text \`${line.enabled}\` — YAML reads yes, no, on and off as words. Write \`enabled: true\`, or leave it out.`
@@ -409,7 +425,7 @@ function integrationProblems(integrations) {
         )
       } else if (channelOk && !ENABLEABLE.includes(line.channel) && !(line.channel === REPLYING && 'vendor' in line)) {
         found.push(
-          `\`${at}.enabled\`: a \`${line.channel}\` integration is switched on by its owner in the admin app, ` +
+          `\`${at}.enabled\`: a \`${line.channel}\` integration is switched on by its owner in the Solution Owner Console, ` +
             'once its address is given. Leave `enabled` out.'
         )
       }
