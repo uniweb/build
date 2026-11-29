@@ -445,6 +445,13 @@ let collectRoot = null
 let collectExtensions = { names: new Set(), unread: 0 }
 
 /**
+ * What this collect has told about each file. A push reads every file again after its collect
+ * (`../uwx/site.js`, through `processMarkdownFile`), so each note on a file is said once, not once
+ * per read. Reset per collect, so a dev rebuild says again what still holds.
+ */
+let toldAbout = new Set()
+
+/**
  * Say each value the file's YAML cut short at a `#` its author meant as part of it — a
  * gradient, a color (`../utils/yaml-comment-trap.js`). A warning, not a failure: the YAML is
  * valid, and the site builds without the value, as it did before anything said so.
@@ -1338,7 +1345,13 @@ async function processMarkdownFile(filePath, id, siteRoot, defaultStableId = nul
   //
   // HTML in the markdown is not content: it shows as written, except `<br>`
   // (content-reader, since 2026-10-14). Say so with the file in hand.
-  const warnHere = (message) => console.warn(`[content-collector] ${relative(siteRoot, filePath)}: ${message}`)
+  const warnHere = (message) => {
+    const line = `[content-collector] ${relative(siteRoot, filePath)}: ${message}`
+    const key = `${filePath}\0${line}`
+    if (toldAbout.has(key)) return
+    toldAbout.add(key)
+    console.warn(line)
+  }
   const proseMirrorContent = markdownToProseMirror(markdown, { onWarning: warnHere })
   warnOutsideVocabulary(proseMirrorContent, warnHere)
   // ⭐ The foundation's section types only for a file of the site being collected: the push reads its
@@ -2689,6 +2702,7 @@ export async function collectSiteContent(sitePath, options = {}) {
   sectionTypes = null
   collectRoot = sitePath
   collectExtensions = { names: new Set(), unread: 0 }
+  toldAbout = new Set()
 
   // Read site config and raw theme config
   const siteConfig = await readYamlFile(join(sitePath, configFile))

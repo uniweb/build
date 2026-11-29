@@ -6,7 +6,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { collectSiteContent } from '../src/site/content-collector.js'
+import { collectSiteContent, processMarkdownFile } from '../src/site/content-collector.js'
 
 let ROOT
 const w = (rel, body) => {
@@ -72,6 +72,29 @@ describe('the build says when a section names a type its foundation has not', ()
     expect(await notes()).toEqual([
       '[content-collector] pages/home/2-x.md: `type: Glitter` names no section type of the foundation: where this section would be, the page shows a box saying it was not found',
     ])
+  })
+
+  it('says it once on a push, which reads each file again after its collect', async () => {
+    w('site/pages/home/1-plans.md', '---\ntype: Pricingg\n---\n# Plans\n')
+    const site = join(ROOT, 'site')
+    const saved = [console.log, console.warn]
+    const warned = []
+    console.log = () => {}
+    console.warn = (message) => warned.push(String(message))
+    try {
+      await collectSiteContent(site, { strict: false })
+      // the push's read of a section file (uwx/site.js::readSectionFile)
+      await processMarkdownFile(join(site, 'pages/home/1-plans.md'), 'home-1', site, '1-plans')
+    } finally {
+      ;[console.log, console.warn] = saved
+    }
+    expect(warned.filter((m) => /names no section type/.test(m))).toHaveLength(1)
+  })
+
+  it('CONTROL — a collect again says it again, as a dev rebuild does', async () => {
+    w('site/pages/home/1-plans.md', '---\ntype: Pricingg\n---\n# Plans\n')
+    expect(await notes()).toHaveLength(1)
+    expect(await notes()).toHaveLength(1)
   })
 
   it('CONTROL — a type the foundation has, and a section with no type, say nothing', async () => {
