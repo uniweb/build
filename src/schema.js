@@ -1351,6 +1351,20 @@ export function reportPlacementDeclarations(components, { strict = true } = {}) 
           `itself — ${is} — so the component is never given it (@uniweb/schemas/section). Remove it from params:.`
       )
     }
+    // A setting's choices are `options:`, the one spelling an editor offers and `@uniweb/schemas`
+    // reads (`settingLabels`). `enum:` is how a data field lists its values, in an inline field map or
+    // a data schema; a setting that lists its choices there offers none, and an editor draws it as a
+    // text box with nothing saying why [Diego, 2026-11-29: "let's go with stop as you recommended"].
+    for (const [param, spec] of Object.entries(params)) {
+      if (!spec || typeof spec !== 'object' || !Object.hasOwn(spec, 'enum')) continue
+      errors.push(
+        `${name} (meta.js): params.${param} lists its choices as enum:, which is how a data field lists ` +
+          `its values. A setting lists them as options:, the choices an editor offers. ` +
+          (Array.isArray(spec.options)
+            ? 'Remove enum: — options: already lists them.'
+            : `Write options: ${JSON.stringify(spec.enum)} in its place.`)
+      )
+    }
   }
   stopOrWarn(errors, strict)
 }
