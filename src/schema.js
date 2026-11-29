@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto'
 import { isFontVar } from '@uniweb/theming'
 import { join, dirname, extname, basename, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { createRequire } from 'node:module'
 import { jsxInJsMessage } from './jsx-extension.js'
 import { areaNames, describeChildren, describePlacement, describeVisuals, lowerChildren } from '@uniweb/schemas/component'
 import { describeContent, lowerData } from '@uniweb/schemas/content'
@@ -79,12 +80,46 @@ export const SCHEMA_FORMAT = 2
  * reached no component until the server restarted. Measured in a dev server before this
  * fix. The URL now carries the file's content hash: an unchanged file is the cached
  * module, an edited one is read again. A module the meta.js itself imports is still
- * cached until restart.
+ * cached until restart, with one exception below.
+ *
+ * ⭐ A `meta.js` that only passes another on (`export { default } from 'ui/sections/Banner/meta.js'`,
+ * what a foundation keeps for a type a library holds, libraries.md § *Section types*) is read as
+ * the file it names, by that file's content. Imported through the pass-on, the library's file was
+ * the module cached at the first read, so an edit to a shared type's `meta.js` reached no foundation
+ * entry until the dev server restarted (measured 2026-11-29: the entry regenerated and kept the old
+ * default). A pass-on whose target doesn't resolve from the file is imported as written.
  */
 async function loadMetaFile(filePath) {
-  const version = createHash('sha1').update(await readFile(filePath)).digest('hex').slice(0, 16)
+  const source = await readFile(filePath, 'utf8')
+  const target = passedOn(filePath, source)
+  if (target) return loadMetaFile(target)
+  const version = createHash('sha1').update(source).digest('hex').slice(0, 16)
   const module = await import(`${pathToFileURL(filePath).href}?content=${version}`)
   return module.default
+}
+
+// A file that is nothing but `export { default } from '<specifier>'`, comments and a semicolon aside.
+const PASS_ON = /^export\s*\{\s*default\s*\}\s*from\s*(['"])([^'"]+)\1\s*;?$/
+
+/**
+ * The file a pass-on `meta.js` names, resolved from it as Node resolves the import, or null when the
+ * file is not one, or what it names doesn't resolve.
+ *
+ * @param {string} filePath
+ * @param {string} source - the file's text
+ * @returns {string|null}
+ */
+function passedOn(filePath, source) {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').trim()
+  const m = PASS_ON.exec(code)
+  if (!m) return null
+  const specifier = m[2]
+  try {
+    const target = specifier.startsWith('.') ? resolve(dirname(filePath), specifier) : createRequire(filePath).resolve(specifier)
+    return target !== filePath && existsSync(target) ? target : null
+  } catch {
+    return null
+  }
 }
 
 /**

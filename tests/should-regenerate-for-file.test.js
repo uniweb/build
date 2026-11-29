@@ -17,6 +17,27 @@ describe('shouldRegenerateForFile', () => {
   describe('posix paths', () => {
     const src = '/home/dev/my-site/foundation'
 
+    // A section type the foundation passes on from a library reads the library's meta.js, and the
+    // entry holds what it declares (libraries.md § Section types), wherever the library is.
+    describe('a library it bundles', () => {
+      const library = '/home/dev/shared/ui'
+      it("matches a meta.js in the library's sections", () => {
+        expect(shouldRegenerateForFile(`${library}/sections/Banner/meta.js`, src, { libraryDirs: [library] })).toBe("a library's meta.js changed")
+      })
+      it('matches nothing in a folder that is no library of it', () => {
+        expect(shouldRegenerateForFile(`${library}/sections/Banner/meta.js`, src)).toBeNull()
+        expect(shouldRegenerateForFile('/home/dev/other/sections/Banner/meta.js', src, { libraryDirs: [library] })).toBeNull()
+      })
+      it("leaves the library's code to the module graph", () => {
+        expect(shouldRegenerateForFile(`${library}/sections/Banner/index.jsx`, src, { libraryDirs: [library] })).toBeNull()
+        expect(shouldRegenerateForFile(`${library}/components/meta.js`, src, { libraryDirs: [library] })).toBeNull()
+      })
+      it("is watched at its sections folder", () => {
+        expect(getStructuralWatchPaths(src, { libraryDirs: [library] })).toContain(join(library, 'sections'))
+        expect(getStructuralWatchPaths(src)).not.toContain(join(library, 'sections'))
+      })
+    })
+
     it('matches a section entry file', () => {
       expect(shouldRegenerateForFile(`${src}/sections/Hero/index.jsx`, src)).toMatch(
         /section entry/

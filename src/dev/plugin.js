@@ -28,6 +28,7 @@ import { build } from 'vite'
 import { resolveFoundationSrcPath } from '../utils/foundation-source-root.js'
 import { DEV_REBUILD_MARKER, DEV_BACKEND_ADDRESS_MARKER } from '../foundation/dev-rebuild.js'
 import { shouldRegenerateForFile } from '../generate-entry.js'
+import { librariesOf } from '../foundation/libraries.js'
 
 /** Directories that never hold foundation source and must never be walked. */
 const UNWATCHABLE_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage'])
@@ -265,7 +266,9 @@ export function foundationDevPlugin(options = {}) {
         }
 
         const watchers = []
-        for (const target of resolveWatchTargets(srcPath)) {
+        // And each library the foundation bundles, wherever it is: its code is the foundation's.
+        const libraryTargets = librariesOf(resolvedFoundationPath).flatMap(({ dir }) => resolveWatchTargets(dir))
+        for (const target of [...resolveWatchTargets(srcPath), ...libraryTargets]) {
           try {
             watchers.push(watch(target.path, { recursive: target.recursive }, onChange(target)))
           } catch (err) {

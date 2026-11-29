@@ -315,10 +315,12 @@ export async function defineSiteConfig(options = {}) {
       const srcDir = resolveFoundationSrcPath(foundationInfo.path)
       const entryPath = join(srcDir, '_entry.generated.js')
 
-      server.watcher.add(getStructuralWatchPaths(srcDir))
+      // And the libraries the foundation bundles, whose section types it may pass on.
+      const libraryDirs = librariesOf(foundationInfo.path).map(({ dir }) => dir)
+      server.watcher.add(getStructuralWatchPaths(srcDir, { libraryDirs }))
 
       server.watcher.on('all', async (event, path) => {
-        const reason = shouldRegenerateForFile(path, srcDir)
+        const reason = shouldRegenerateForFile(path, srcDir, { libraryDirs })
         if (reason) {
           console.log(`[site] Foundation ${reason}, regenerating entry...`)
           try {

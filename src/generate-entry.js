@@ -50,6 +50,8 @@ import { SCHEMA_EXTENSIONS } from './resolve-data-schema.js'
  * `schemas.config.js` says where a scope's schemas live (`loadSchemaAliases`).
  */
 const SCHEMAS_PATH = 'schemas'
+// Where a library keeps the section types its foundations pass on (libraries.md § *Section types*).
+const LIBRARY_SECTIONS_PATH = 'sections'
 const SCHEMA_ALIASES_FILE = 'schemas.config.js'
 
 /**
@@ -420,13 +422,18 @@ const toPosix = path => path.replace(/\\/g, '/')
  * root, so handing it to a watcher pulls in `node_modules/`, `dist/` and
  * `.git/` — thousands of directories, and on Linux one inotify watch each.
  *
+ * And each library the foundation bundles (`librariesOf`), wherever it is: a section type the
+ * foundation passes on from a library (libraries.md § *Section types*) is read from the library's
+ * `sections/`, and the entry holds what its `meta.js` declares.
+ *
  * @param {string} srcDir - Foundation source directory (absolute)
  * @param {Object} [options]
  * @param {string[]} [options.sectionPaths] - Section search paths (relative to srcDir)
+ * @param {string[]} [options.libraryDirs] - The folders of the libraries it bundles (absolute)
  * @returns {string[]} Absolute paths to hand to a watcher
  */
 export function getStructuralWatchPaths(srcDir, options = {}) {
-  const { sectionPaths = DEFAULT_SECTION_PATHS } = options
+  const { sectionPaths = DEFAULT_SECTION_PATHS, libraryDirs = [] } = options
 
   const rootFiles = [
     'meta.js',
@@ -441,7 +448,8 @@ export function getStructuralWatchPaths(srcDir, options = {}) {
     ...sectionPaths.map(path => join(srcDir, path)),
     join(srcDir, LAYOUTS_PATH),
     join(srcDir, SCHEMAS_PATH),
-    ...rootFiles.map(file => join(srcDir, file))
+    ...rootFiles.map(file => join(srcDir, file)),
+    ...libraryDirs.map(dir => join(dir, LIBRARY_SECTIONS_PATH))
   ]
 }
 
@@ -461,11 +469,16 @@ export function getStructuralWatchPaths(srcDir, options = {}) {
  * — and the "meta.js anywhere" rule already covers those. Widening the bare-file
  * rule to every configured path would fire on files discovery ignores.
  *
+ * A file outside the foundation's folder counts only as a `meta.js` in the `sections/` of a
+ * library it bundles, which a type the foundation passes on reads (`getStructuralWatchPaths`).
+ *
  * @param {string} file - Absolute path of the changed file
  * @param {string} srcDir - Foundation source directory (absolute)
+ * @param {Object} [options]
+ * @param {string[]} [options.libraryDirs] - The folders of the libraries it bundles (absolute)
  * @returns {string|null} Reason string if regeneration needed, null otherwise
  */
-export function shouldRegenerateForFile(file, srcDir) {
+export function shouldRegenerateForFile(file, srcDir, { libraryDirs = [] } = {}) {
   // Both sides arrive with native separators — chokidar normalizes the paths it
   // emits with path.normalize() on Windows, and srcDir comes from path.resolve().
   // Comparing against a hardcoded '/' silently matched nothing on Windows, so
@@ -473,7 +486,15 @@ export function shouldRegenerateForFile(file, srcDir) {
   const normalized = toPosix(file)
   const base = toPosix(srcDir).replace(/\/+$/, '')
 
-  if (!normalized.startsWith(base + '/')) return null
+  if (!normalized.startsWith(base + '/')) {
+    for (const dir of libraryDirs) {
+      const library = toPosix(dir).replace(/\/+$/, '')
+      if (normalized.startsWith(`${library}/${LIBRARY_SECTIONS_PATH}/`) && normalized.endsWith('/meta.js')) {
+        return "a library's meta.js changed"
+      }
+    }
+    return null
+  }
 
   const rel = normalized.slice(base.length + 1)
 

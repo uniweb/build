@@ -23,7 +23,7 @@ import { foundationScopeDefine } from './foundation/scope-define.js'
 import { ssrDormantDynamicImports } from './foundation/ssr-dormant-imports.js'
 import { compactOutput } from './foundation/compact-output.js'
 import { libraryImports } from './foundation/library-imports.js'
-import { copiedLibraries, copiedLibrariesWarning } from './foundation/libraries.js'
+import { copiedLibraries, copiedLibrariesWarning, librariesOf } from './foundation/libraries.js'
 import { workspaceRootOf } from './site/workspace-extension.js'
 import { DEV_REBUILD_MARKER, hasDevRebuildMarker } from './foundation/dev-rebuild.js'
 
@@ -581,6 +581,7 @@ export function foundationDevPlugin(options = {}) {
   } = options
 
   let resolvedSrcDir
+  let libraryDirs = []
 
   return {
     name: 'uniweb-foundation-dev',
@@ -595,10 +596,18 @@ export function foundationDevPlugin(options = {}) {
 
     configResolved(config) {
       resolvedSrcDir = resolve(config.root, srcDir)
+      // The libraries it bundles, whose section types it may pass on (`getStructuralWatchPaths`).
+      libraryDirs = librariesOf(config.root).map(({ dir }) => dir)
+    },
+
+    // A library may be outside the foundation's folder, which Vite watches: its section types'
+    // `meta.js` are watched here, since the entry holds what they declare.
+    configureServer(server) {
+      if (libraryDirs.length) server.watcher.add(libraryDirs.map((dir) => join(dir, 'sections')))
     },
 
     async handleHotUpdate({ file, server }) {
-      const reason = shouldRegenerateForFile(file, resolvedSrcDir)
+      const reason = shouldRegenerateForFile(file, resolvedSrcDir, { libraryDirs })
       if (reason) {
         console.log(`[foundation] ${reason}, regenerating entry...`)
         const entryPath = join(resolvedSrcDir, entryFileName)
@@ -644,6 +653,10 @@ export function foundationPlugin(options = {}) {
     // empty set and every foundation would publish nothing.
     async writeBundle(...args) {
       await buildPlugin.writeBundle?.call(this, ...args)
+    },
+
+    configureServer(...args) {
+      return devPlugin.configureServer?.(...args)
     },
 
     handleHotUpdate(...args) {
