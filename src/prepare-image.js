@@ -14,9 +14,9 @@
  * 4. **Orientation is applied**: the pixels are turned as the photo's EXIF says. A file that would be
  *    kept but needs turning is converted instead, so no picture a page draws depends on a tag to
  *    stand up.
- * 5. **Location and camera data are dropped**, from a kept file too, which loses them without being
- *    re-encoded (`withoutPrivateMetadata`), a HEIC this machine can't decode and an AVIF included.
- *    Its orientation stays, alone, since that is what turns it. **A WebP's colour is converted to sRGB, with no profile embedded**, as a host converting a
+ * 5. **Location and camera data are dropped**, from a kept file too, which keeps only the parts that
+ *    draw it and is not re-encoded (`withoutPrivateMetadata`), a HEIC this machine can't decode and an
+ *    AVIF included. Its orientation stays, alone, since that is what turns it. **A WebP's colour is converted to sRGB, with no profile embedded**, as a host converting a
  *    picture that wasn't prepared does, so the two agree: a phone's Display P3 photo keeps its
  *    colours, managed into sRGB, and loses the wider gamut. A kept file keeps its own profile, since
  *    it isn't re-encoded and dropping the profile alone would shift its colours.
@@ -115,56 +115,98 @@ export async function prepareImage(bytes, ext, { quality = IMAGE_RULE.quality, k
   return kept()
 }
 
+
+const FORMATS = { jpg: 'jpeg', jpeg: 'jpeg', jpe: 'jpeg', jfif: 'jpeg', png: 'png', apng: 'png', gif: 'gif', webp: 'webp', heic: 'heif', heif: 'heif', avif: 'heif' }
+
 /**
- * A kept file without its location and camera data, its pixels untouched. Its orientation, the one
- * tag that turns the picture, stays: the first EXIF block's, written again as a block of its own.
+ * A kept file without its private data, its pixels untouched. Each format keeps the parts that draw
+ * the picture, named, never a list of what to drop, so data a camera or an editor puts in a part
+ * nobody named goes with the rest. Its orientation, the one tag that turns the picture, stays, alone.
  *
- * - **JPEG:** drops APP1 (EXIF and XMP), APP2 other than its colour profile, APP3–APP13 (IPTC
- *   among them), APP15 and comments, and whatever trails the image (a second picture a phone appends,
- *   with its own EXIF). Keeps JFIF (APP0), the colour profile (APP2 `ICC_PROFILE`) and Adobe's
- *   colour transform (APP14).
- * - **PNG:** drops `eXIf`, `tEXt`, `zTXt`, `iTXt` and `tIME`, and keeps every other chunk. An `eXIf`
- *   after the image data turns nothing in a browser, so its orientation goes with it.
- * - **WebP:** drops its `EXIF` and `XMP ` chunks and the flags that announce them, and keeps every
- *   other chunk.
- * - **HEIC, AVIF:** zeroes the bytes of its EXIF and XMP items where they lie (`stripHeif`), every
- *   size and offset unchanged, its colour profile and turn untouched.
+ * - **JPEG:** every APPn and COM segment goes, wherever it lies, but JFIF (APP0 `JFIF` or `JFXX`), the
+ *   colour profile (APP2 `ICC_PROFILE`) and Adobe's colour transform (APP14 `Adobe`), and so does
+ *   whatever trails the image (a second picture a phone appends, with EXIF of its own). The
+ *   orientation is written back right after SOI, or after JFIF's APP0.
+ * - **PNG:** only the chunks that make the picture, its colour and its animation stay. The orientation
+ *   an `eXIf` states ahead of the image data is written back right after the header; an `eXIf` after
+ *   the image data turns nothing, and goes with its orientation.
+ * - **WebP:** only the chunks that make the picture and its colour stay, and its flags say so. The
+ *   orientation is written back as an `EXIF` chunk after the image data, with the `Exif\0\0` the
+ *   file's own EXIF began with, if it did.
+ * - **GIF:** comments and application extensions go, but the loop count and a colour profile.
+ * - **HEIC, AVIF:** the bytes of its EXIF and XMP items are zeroed where they lie, every size and
+ *   offset unchanged, its colour profile and turn untouched.
  * - Anything else, or a file that doesn't parse as its format, is returned as it is.
+ *
+ * `@uniweb/sdk/media` holds the same rule for what a member uploads in the browser, and gives the
+ * same bytes for the same file.
  *
  * @param {Buffer} bytes
  * @param {string} ext
  * @returns {Buffer}
  */
 export function withoutPrivateMetadata(bytes, ext) {
-  const kind = extOf(ext)
-  if (kind === 'jpg' || kind === 'jpeg') return stripJpeg(bytes) ?? bytes
-  if (kind === 'png') return stripPng(bytes) ?? bytes
-  if (kind === 'webp') return stripWebp(bytes) ?? bytes
-  if (kind === 'heic' || kind === 'heif' || kind === 'avif') return stripHeif(bytes) ?? bytes
-  return bytes
+  let out = null
+  switch (FORMATS[extOf(ext)]) {
+    case 'jpeg':
+      out = stripJpeg(bytes, { orientation: jpegOrientation(bytes) })
+      break
+    case 'png':
+      out = stripPng(bytes, { orientation: pngOrientation(bytes) })
+      break
+    case 'webp':
+      out = stripWebp(bytes, { orientation: webpOrientation(bytes) })
+      break
+    case 'gif':
+      out = stripGif(bytes)
+      break
+    case 'heif':
+      out = zeroHeifItems(bytes)
+      break
+  }
+  return out ?? bytes
 }
+
+// ── Bytes ────────────────────────────────────────────────────────────────────────────────────────
+// A number read past the end reads as zero, never as an error, so a file cut short walks as one that
+// doesn't parse: every walker here moves forward by at least a header each step.
+
+const at = (buf, i) => buf[i] ?? 0
+
+function latin1(buf, from, length) {
+  let text = ''
+  for (let i = 0; i < length && from + i < buf.length; i++) text += String.fromCharCode(buf[from + i])
+  return text
+}
+
+const holds = (buf, from, text) => latin1(buf, from, text.length) === text
+const u16be = (buf, i) => (at(buf, i) << 8) | at(buf, i + 1)
+const u32be = (buf, i) => ((at(buf, i) << 24) >>> 0) + (at(buf, i + 1) << 16) + (at(buf, i + 2) << 8) + at(buf, i + 3)
+const u32le = (buf, i) => at(buf, i) + (at(buf, i + 1) << 8) + (at(buf, i + 2) << 16) + ((at(buf, i + 3) << 24) >>> 0)
+const u64be = (buf, i) => u32be(buf, i) * 2 ** 32 + u32be(buf, i + 4)
 
 // ── EXIF: the orientation, kept alone ────────────────────────────────────────────────────────────
 
+const ORIENTATION = 0x0112
 const EXIF_ID = Buffer.from('Exif\0\0', 'latin1')
-const isExif = (payload) => payload.subarray(0, EXIF_ID.length).equals(EXIF_ID)
 
 /** The TIFF structure in a block of EXIF, past the `Exif\0\0` that JPEG and some writers put first. */
-const tiffOf = (payload) => (isExif(payload) ? payload.subarray(EXIF_ID.length) : payload)
+const tiffOf = (payload) => (holds(payload, 0, 'Exif\0\0') ? payload.subarray(6) : payload)
 
-/** The orientation a block of EXIF's first directory states, 1 when it states none. */
+/** The orientation a block of EXIF's first directory states: 1–8, and 1 when it states none. */
 function orientationIn(tiff) {
-  if (tiff.length < 8) return 1
+  if (!tiff || tiff.length < 8) return 1
   const little = tiff[0] === 0x49 && tiff[1] === 0x49
   if (!little && !(tiff[0] === 0x4d && tiff[1] === 0x4d)) return 1
-  const u16 = (at) => (little ? tiff.readUInt16LE(at) : tiff.readUInt16BE(at))
-  const u32 = (at) => (little ? tiff.readUInt32LE(at) : tiff.readUInt32BE(at))
+  const u16 = (i) => (little ? tiff[i] | (tiff[i + 1] << 8) : (tiff[i] << 8) | tiff[i + 1])
+  const u32 = (i) => (little ? u16(i) + u16(i + 2) * 65536 : u16(i) * 65536 + u16(i + 2))
+  if (u16(2) !== 42) return 1
   const directory = u32(4)
   if (directory + 2 > tiff.length) return 1
   for (let k = 0, count = u16(directory); k < count; k++) {
     const entry = directory + 2 + k * 12
     if (entry + 12 > tiff.length) return 1
-    if (u16(entry) !== 0x0112) continue
+    if (u16(entry) !== ORIENTATION) continue
     // A SHORT, as the standard has it, or a LONG, as some writers put it.
     const value = u16(entry + 2) === 4 ? u32(entry + 8) : u16(entry + 8)
     return value >= 1 && value <= 8 ? value : 1
@@ -172,13 +214,13 @@ function orientationIn(tiff) {
   return 1
 }
 
-/** A block of EXIF (its TIFF structure) that states an orientation and nothing else. */
+/** A block of EXIF (its TIFF structure) that states an orientation and nothing else: 26 bytes. */
 function orientationOnly(orientation) {
   const tiff = Buffer.alloc(26)
   tiff.write('MM\0*', 0, 'latin1')
   tiff.writeUInt32BE(8, 4) // the first directory
   tiff.writeUInt16BE(1, 8) // one entry
-  tiff.writeUInt16BE(0x0112, 10) // Orientation
+  tiff.writeUInt16BE(ORIENTATION, 10)
   tiff.writeUInt16BE(3, 12) // a SHORT
   tiff.writeUInt32BE(1, 14) // one value
   tiff.writeUInt16BE(orientation, 18)
@@ -187,309 +229,452 @@ function orientationOnly(orientation) {
 
 // ── JPEG ─────────────────────────────────────────────────────────────────────────────────────────
 
-const ICC_ID = Buffer.from('ICC_PROFILE\0', 'latin1')
+const SOI = 0xd8
+const EOI = 0xd9
+const SOS = 0xda
+const APP0 = 0xe0
+const APP1 = 0xe1
+const APP2 = 0xe2
+const APP14 = 0xee
+const COM = 0xfe
 
-/** Whether a JPEG segment before the image data is dropped. */
-function dropsJpegSegment(marker, payload) {
-  if (marker === 0xe1) return true // APP1: EXIF, XMP
-  if (marker === 0xe2) return !payload.subarray(0, ICC_ID.length).equals(ICC_ID) // APP2: keep the profile only
-  if (marker >= 0xe3 && marker <= 0xed) return true // APP3–APP13, IPTC (APP13) among them
-  if (marker === 0xef) return true // APP15
-  if (marker === 0xfe) return true // COM
-  return false
-}
+/** Markers with no length: TEM, RST0–7, SOI and EOI. */
+const standalone = (marker) => marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)
 
-/** The JPEG without the segments `dropsJpegSegment` names, or null when it doesn't parse. */
-function stripJpeg(buf) {
-  if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return null
-  const out = [buf.subarray(0, 2)]
-  let exifRead = false
+/**
+ * The segments up to and including EOI, each `{ marker, start, end, payload }`, or null when the bytes
+ * are not a JPEG this can walk. A scan's segment runs on through its entropy-coded data, to the next
+ * marker. A JPEG cut off in its last scan ends there, as a decoder reads it.
+ */
+function jpegSegments(buf) {
+  if (buf[0] !== 0xff || buf[1] !== SOI) return null
+  const out = [{ marker: SOI, start: 0, end: 2, payload: 2 }]
   let i = 2
   while (i < buf.length) {
     if (buf[i] !== 0xff) return null
-    const marker = buf[i + 1]
-    if (marker === 0xff) { i++; continue } // fill byte
-    if (marker === 0xd9) { out.push(buf.subarray(i, i + 2)); return Buffer.concat(out) } // EOI
-    if ((marker >= 0xd0 && marker <= 0xd8) || marker === 0x01) { out.push(buf.subarray(i, i + 2)); i += 2; continue } // no length
-    if (i + 4 > buf.length) return null
-    const length = buf.readUInt16BE(i + 2)
-    const end = i + 2 + length
-    if (end > buf.length) return null
-    if (marker === 0xda) {
-      // The first scan: from here to the end of the image, every later table and scan included,
-      // is the picture. What follows its EOI is not.
-      const eoi = endOfImage(buf, end)
-      if (eoi < 0) return null
-      out.push(buf.subarray(i, eoi + 2))
-      return Buffer.concat(out)
+    let m = i
+    while (m < buf.length && buf[m] === 0xff) m++ // fill bytes before a marker
+    if (m >= buf.length) return null
+    const marker = buf[m]
+    if (marker === EOI) {
+      out.push({ marker, start: i, end: m + 1, payload: m + 1 })
+      return out
     }
-    const payload = buf.subarray(i + 4, end)
-    if (marker === 0xe1 && !exifRead && isExif(payload)) {
-      // The orientation stays, alone, where the EXIF was.
-      exifRead = true
-      const orientation = orientationIn(payload.subarray(EXIF_ID.length))
-      if (orientation !== 1) out.push(jpegSegment(0xe1, Buffer.concat([EXIF_ID, orientationOnly(orientation)])))
-    } else if (!dropsJpegSegment(marker, payload)) out.push(buf.subarray(i, end))
+    if (standalone(marker)) {
+      out.push({ marker, start: i, end: m + 1, payload: m + 1 })
+      i = m + 1
+      continue
+    }
+    if (m + 2 >= buf.length) return null
+    const length = (buf[m + 1] << 8) | buf[m + 2]
+    let end = m + 1 + length
+    if (length < 2 || end > buf.length) return null
+    if (marker === SOS) {
+      // The scan's data ends at the first 0xFF followed by neither a stuffed 0x00 nor a restart marker.
+      let k = end
+      while (k < buf.length) {
+        if (buf[k] === 0xff) {
+          const next = buf[k + 1]
+          if (next === 0x00 || (next >= 0xd0 && next <= 0xd7)) { k += 2; continue }
+          if (next === 0xff) { k += 1; continue }
+          break
+        }
+        k++
+      }
+      end = k
+    }
+    out.push({ marker, start: i, end, payload: m + 3 })
+    if (end >= buf.length) return out // a scan cut off before EOI
+    i = end
+  }
+  return out
+}
+
+const isJfif = (buf, s) => holds(buf, s.payload, 'JFIF\0') || holds(buf, s.payload, 'JFXX\0')
+
+/** Whether a segment stays: anything but APPn and COM, and the three APPn that change how it looks. */
+function keepsJpegSegment(buf, s) {
+  if (s.marker === APP0) return isJfif(buf, s)
+  if (s.marker === APP2) return holds(buf, s.payload, 'ICC_PROFILE\0')
+  if (s.marker === APP14) return holds(buf, s.payload, 'Adobe')
+  if (s.marker >= 0xe0 && s.marker <= 0xef) return false
+  return s.marker !== COM
+}
+
+/** The orientation a JPEG's EXIF states ahead of its image data. */
+function jpegOrientation(buf) {
+  for (const s of jpegSegments(buf) ?? []) {
+    if (s.marker === SOS) break
+    if (s.marker === APP1 && holds(buf, s.payload, 'Exif\0')) return orientationIn(tiffOf(buf.subarray(s.payload, s.end)))
+  }
+  return 1
+}
+
+/** An APP1 segment holding an EXIF block that states only `orientation`. */
+function orientationSegment(orientation) {
+  const payload = Buffer.concat([EXIF_ID, orientationOnly(orientation)])
+  const length = payload.length + 2
+  return Buffer.concat([Buffer.from([0xff, APP1, length >> 8, length & 0xff]), payload])
+}
+
+/** The JPEG without its private data, its picture byte for byte, or null when it can't be walked. */
+function stripJpeg(buf, { orientation = 1 } = {}) {
+  const list = jpegSegments(buf)
+  if (!list) return null
+  const parts = []
+  let placed = orientation === 1
+  for (const s of list) {
+    if (!placed && s.marker !== SOI && !(s.marker === APP0 && isJfif(buf, s))) {
+      parts.push(orientationSegment(orientation))
+      placed = true
+    }
+    if (keepsJpegSegment(buf, s)) parts.push(buf.subarray(s.start, s.end))
+  }
+  return Buffer.concat(parts)
+}
+
+// ── PNG ──────────────────────────────────────────────────────────────────────────────────────────
+
+/** The chunks a kept PNG keeps: the picture's own, its colour, and an animated PNG's frames. */
+const PNG_KEPT = new Set([
+  'IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'bKGD', 'hIST', 'pHYs', 'sBIT',
+  // colour
+  'cHRM', 'gAMA', 'iCCP', 'sRGB', 'cICP', 'mDCv', 'cLLi',
+  // animation
+  'acTL', 'fcTL', 'fdAT',
+])
+
+/** Every chunk up to IEND, each `{ type, start, data, end }`, or null when the bytes don't parse. */
+function pngChunks(buf) {
+  if (buf.length < 8 || buf[0] !== 0x89 || latin1(buf, 1, 3) !== 'PNG') return null
+  const out = []
+  let i = 8
+  while (i + 12 <= buf.length) {
+    const length = u32be(buf, i)
+    const type = latin1(buf, i + 4, 4)
+    const end = i + 12 + length
+    if (end > buf.length) return null
+    out.push({ type, start: i, data: i + 8, end })
+    if (type === 'IEND') return out
     i = end
   }
   return null
 }
 
-/** A JPEG segment: its marker, its length and its payload. */
-function jpegSegment(marker, payload) {
-  const head = Buffer.from([0xff, marker, 0, 0])
-  head.writeUInt16BE(payload.length + 2, 2)
-  return Buffer.concat([head, payload])
-}
-
-/** The offset of the EOI marker after a scan that starts at `from`, walking every later segment. */
-function endOfImage(buf, from) {
-  let i = from
-  while (i + 1 < buf.length) {
-    if (buf[i] !== 0xff) { i++; continue }
-    const next = buf[i + 1]
-    if (next === 0x00 || next === 0xff || (next >= 0xd0 && next <= 0xd7)) { i += next === 0xff ? 1 : 2; continue } // stuffed byte, fill, restart
-    if (next === 0xd9) return i
-    if (i + 4 > buf.length) return -1
-    // A table or the next scan: its length says where its own data ends.
-    const end = i + 2 + buf.readUInt16BE(i + 2)
-    if (end > buf.length) return -1
-    i = end
-  }
-  return -1
-}
-
-// ── PNG ──────────────────────────────────────────────────────────────────────────────────────────
-
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-const PRIVATE_PNG_CHUNKS = new Set(['eXIf', 'tEXt', 'zTXt', 'iTXt', 'tIME'])
-
-function pngChunks(buf, visit) {
-  if (buf.length < 8 || !buf.subarray(0, 8).equals(PNG_SIGNATURE)) return false
-  let i = 8
-  while (i + 12 <= buf.length) {
-    const length = buf.readUInt32BE(i)
-    const type = buf.toString('latin1', i + 4, i + 8)
-    const end = i + 12 + length
-    if (end > buf.length) return false
-    if (visit(type, i, end) === false) return true
-    i = end
-    if (type === 'IEND') return true
+/** Whether a PNG is animated: an `acTL` before its first `IDAT`. */
+function isAnimatedPng(buf) {
+  for (const c of pngChunks(buf) ?? []) {
+    if (c.type === 'IDAT') return false
+    if (c.type === 'acTL') return true
   }
   return false
 }
 
-/** The PNG without its private chunks, or null when it doesn't parse. */
-function stripPng(buf) {
-  const out = [buf.subarray(0, 8)]
-  let exifRead = false
-  let afterData = false
-  const parsed = pngChunks(buf, (type, start, end) => {
-    if (type === 'IDAT') afterData = true
-    if (type === 'eXIf' && !exifRead && !afterData) {
-      // The orientation stays, alone, where the EXIF was.
-      exifRead = true
-      const orientation = orientationIn(tiffOf(buf.subarray(start + 8, end - 4)))
-      if (orientation !== 1) out.push(pngChunk('eXIf', orientationOnly(orientation)))
-    } else if (!PRIVATE_PNG_CHUNKS.has(type)) out.push(buf.subarray(start, end))
-  })
-  return parsed ? Buffer.concat(out) : null
+/**
+ * The orientation a PNG's `eXIf` states ahead of its image data. A decoder reads the orientation
+ * before it decodes the picture, so an `eXIf` after the image data turns nothing (sharp's libvips
+ * ignores one), and its orientation is not kept: keeping it would turn a picture drawn upright.
+ */
+function pngOrientation(buf) {
+  for (const c of pngChunks(buf) ?? []) {
+    if (c.type === 'IDAT') return 1
+    if (c.type === 'eXIf') return orientationIn(tiffOf(buf.subarray(c.data, c.end - 4)))
+  }
+  return 1
 }
 
 /** A PNG chunk: its length, its type, its data and their CRC. */
 function pngChunk(type, data) {
-  const head = Buffer.alloc(8)
-  head.writeUInt32BE(data.length, 0)
-  head.write(type, 4, 'latin1')
-  const crc = Buffer.alloc(4)
-  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])) >>> 0)
-  return Buffer.concat([head, data, crc])
-}
-
-/** Whether a PNG is animated: an `acTL` chunk before its image data. */
-function isAnimatedPng(buf) {
-  let animated = false
-  pngChunks(buf, (type) => {
-    if (type === 'acTL') animated = true
-    if (type === 'acTL' || type === 'IDAT') return false
-  })
-  return animated
-}
-
-// ── HEIF: HEIC and AVIF ──────────────────────────────────────────────────────────────────────────
-
-/** An ISOBMFF box at `at`: its type and where its payload starts and ends, or null past `end`. */
-function isoBox(buf, at, end) {
-  if (at + 8 > end) return null
-  let size = buf.readUInt32BE(at)
-  let head = 8
-  if (size === 1) {
-    if (at + 16 > end) return null
-    size = Number(buf.readBigUInt64BE(at + 8))
-    head = 16
-  } else if (size === 0) size = end - at
-  if (size < head || at + size > end) return null
-  return { type: buf.toString('latin1', at + 4, at + 8), start: at + head, end: at + size }
-}
-
-/** Every box between `from` and `end`, or null when one doesn't parse. */
-function isoBoxes(buf, from, end) {
-  const boxes = []
-  for (let at = from; at < end; ) {
-    const box = isoBox(buf, at, end)
-    if (!box) return null
-    boxes.push(box)
-    at = box.end
-  }
-  return boxes
-}
-
-/** An unsigned number of 0, 2, 4 or 8 bytes, as an `iloc` box sizes its fields. */
-function readSized(buf, at, size) {
-  if (size === 0) return 0
-  if (size === 2) return buf.readUInt16BE(at)
-  if (size === 4) return buf.readUInt32BE(at)
-  if (size === 8) return Number(buf.readBigUInt64BE(at))
-  return NaN
-}
-
-/** The ids of a HEIF file's private items: its EXIF, and XMP stored as a `mime` item. */
-function privateHeifItems(buf, iinf) {
-  const version = buf[iinf.start]
-  const first = iinf.start + 4 + (version === 0 ? 2 : 4)
-  const entries = isoBoxes(buf, first, iinf.end)
-  if (!entries) return null
-  const ids = new Set()
-  for (const infe of entries) {
-    if (infe.type !== 'infe') continue
-    const v = buf[infe.start]
-    if (v < 2) continue // versions 0 and 1 name no item type
-    let at = infe.start + 4
-    const id = v === 2 ? buf.readUInt16BE(at) : buf.readUInt32BE(at)
-    at += (v === 2 ? 2 : 4) + 2 // the id, then its protection index
-    const type = buf.toString('latin1', at, at + 4)
-    at += 4
-    const nameEnd = buf.indexOf(0, at)
-    if (nameEnd < 0 || nameEnd >= infe.end) continue
-    if (type === 'Exif') ids.add(id)
-    if (type === 'mime') {
-      const contentEnd = buf.indexOf(0, nameEnd + 1)
-      const content = buf.toString('latin1', nameEnd + 1, contentEnd < 0 ? infe.end : Math.min(contentEnd, infe.end))
-      if (/xmp|rdf\+xml/i.test(content)) ids.add(id)
-    }
-  }
-  return ids
-}
-
-/**
- * A HEIF file (a HEIC or an AVIF) without its EXIF and XMP. Each is an item whose bytes lie in
- * `mdat` or `idat`, where `iloc` says; those bytes are zeroed in place, so no size or offset moves.
- * The picture's colour profile (`colr`) and turn (`irot`) are properties of the image item, which
- * this leaves alone, and an item's EXIF is not what turns a HEIF picture. Null when the file doesn't
- * parse, or an item's place can't be read.
- */
-function stripHeif(buf) {
-  const top = isoBoxes(buf, 0, buf.length)
-  const meta = top?.find((b) => b.type === 'meta')
-  if (!meta) return null
-  const children = isoBoxes(buf, meta.start + 4, meta.end)
-  if (!children) return null
-  const iinf = children.find((b) => b.type === 'iinf')
-  const iloc = children.find((b) => b.type === 'iloc')
-  const idat = children.find((b) => b.type === 'idat')
-  if (!iinf || !iloc) return null
-  const ids = privateHeifItems(buf, iinf)
-  if (!ids) return null
-  if (ids.size === 0) return buf
-
-  const out = Buffer.from(buf)
-  const version = buf[iloc.start]
-  let at = iloc.start + 4
-  const offsetSize = buf[at] >> 4
-  const lengthSize = buf[at] & 15
-  const baseSize = buf[at + 1] >> 4
-  const indexSize = version === 1 || version === 2 ? buf[at + 1] & 15 : 0
-  at += 2
-  const wide = version === 2
-  const count = wide ? buf.readUInt32BE(at) : buf.readUInt16BE(at)
-  at += wide ? 4 : 2
-  for (let i = 0; i < count; i++) {
-    if (at > iloc.end) return null
-    const id = wide ? buf.readUInt32BE(at) : buf.readUInt16BE(at)
-    at += wide ? 4 : 2
-    const method = version === 1 || version === 2 ? buf.readUInt16BE(at) & 15 : 0
-    if (version === 1 || version === 2) at += 2
-    at += 2 // the data reference index
-    const base = readSized(buf, at, baseSize)
-    at += baseSize
-    const extents = buf.readUInt16BE(at)
-    at += 2
-    for (let e = 0; e < extents; e++) {
-      at += indexSize
-      const offset = readSized(buf, at, offsetSize)
-      at += offsetSize
-      const length = readSized(buf, at, lengthSize)
-      at += lengthSize
-      if (!ids.has(id)) continue
-      // Where the item's bytes are: in the file (method 0) or in `idat` (method 1). A length of 0
-      // would mean "to the end", which is never a metadata item's, so it is left alone.
-      const from = method === 0 ? base + offset : method === 1 && idat ? idat.start + base + offset : NaN
-      if (!Number.isFinite(from) || !(length > 0) || from + length > out.length) return null
-      out.fill(0, from, from + length)
-    }
-  }
+  const out = Buffer.alloc(12 + data.length)
+  out.writeUInt32BE(data.length, 0)
+  out.write(type, 4, 'latin1')
+  out.set(data, 8)
+  out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)) >>> 0, 8 + data.length)
   return out
 }
 
+/** The PNG with only the chunks it keeps, or null when it doesn't parse. */
+function stripPng(buf, { orientation = 1 } = {}) {
+  const list = pngChunks(buf)
+  if (!list) return null
+  const parts = [buf.subarray(0, 8)]
+  for (const c of list) {
+    if (!PNG_KEPT.has(c.type)) continue
+    parts.push(buf.subarray(c.start, c.end))
+    // An `eXIf` must come before the image data: right after the header.
+    if (c.type === 'IHDR' && orientation !== 1) parts.push(pngChunk('eXIf', orientationOnly(orientation)))
+  }
+  return Buffer.concat(parts)
+}
+
 // ── WebP ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** The chunks a kept WebP keeps: the picture's own and its colour. */
+const WEBP_KEPT = new Set(['VP8X', 'ICCP', 'ANIM', 'ANMF', 'ALPH', 'VP8 ', 'VP8L'])
 
 /** The flags in a `VP8X` chunk that say an `EXIF` and an `XMP ` chunk follow. */
 const WEBP_EXIF = 0x08
 const WEBP_XMP = 0x04
 
-/** The WebP without its `EXIF` and `XMP ` chunks, or null when it doesn't parse. */
-function stripWebp(buf) {
-  if (buf.length < 12 || buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WEBP') return null
-  const riffEnd = Math.min(8 + buf.readUInt32LE(4), buf.length)
+/** Every chunk, each `{ fourcc, start, data, size, end }`, or null when the bytes don't parse. */
+function webpChunks(buf) {
+  if (buf.length < 12 || latin1(buf, 0, 4) !== 'RIFF' || latin1(buf, 8, 4) !== 'WEBP') return null
+  const end = Math.min(buf.length, 8 + u32le(buf, 4))
   const out = []
-  let header = null // the `VP8X` chunk, copied, since its flags change
-  let exifRead = false
-  let exifKept = false
   let i = 12
-  while (i + 8 <= riffEnd) {
-    const type = buf.toString('latin1', i, i + 4)
-    const size = buf.readUInt32LE(i + 4)
-    if (i + 8 + size > riffEnd) return null
-    const end = Math.min(i + 8 + size + (size & 1), riffEnd)
-    if (type === 'EXIF') {
-      const payload = buf.subarray(i + 8, i + 8 + size)
-      const orientation = exifRead ? 1 : orientationIn(tiffOf(payload))
-      exifRead = true
-      if (orientation !== 1 && header) {
-        // The orientation stays, alone, written as the file had it: sharp puts `Exif\0\0` first.
-        const tiff = orientationOnly(orientation)
-        out.push(webpChunk('EXIF', isExif(payload) ? Buffer.concat([EXIF_ID, tiff]) : tiff))
-        exifKept = true
-      }
-    } else if (type === 'VP8X' && !header) {
-      header = Buffer.from(buf.subarray(i, end))
-      out.push(header)
-    } else if (type !== 'XMP ') out.push(buf.subarray(i, end))
-    i = end
+  while (i + 8 <= end) {
+    const fourcc = latin1(buf, i, 4)
+    const size = u32le(buf, i + 4)
+    if (i + 8 + size > buf.length) return null
+    const next = i + 8 + size + (size & 1) // a chunk is padded to an even length
+    out.push({ fourcc, start: i, data: i + 8, size, end: Math.min(next, buf.length) })
+    i = next
   }
-  if (header && header.length > 8) header[8] &= ~(WEBP_XMP | (exifKept ? 0 : WEBP_EXIF))
-  const body = Buffer.concat(out)
+  return out
+}
+
+/** The orientation a WebP's EXIF states. */
+function webpOrientation(buf) {
+  const exif = (webpChunks(buf) ?? []).find((c) => c.fourcc === 'EXIF')
+  return exif ? orientationIn(tiffOf(buf.subarray(exif.data, exif.data + exif.size))) : 1
+}
+
+/** A WebP chunk: its type, its size, its data and the byte that pads it to an even length. */
+function webpChunk(fourcc, data) {
+  const out = Buffer.alloc(8 + data.length + (data.length & 1))
+  out.write(fourcc, 0, 'latin1')
+  out.writeUInt32LE(data.length, 4)
+  out.set(data, 8)
+  return out
+}
+
+/**
+ * The WebP with only the chunks it keeps, its flags saying so, or null when it doesn't parse. An
+ * orientation other than 1 is written back after the image data, as metadata chunks go, in an `EXIF`
+ * chunk that states only it, with the `Exif\0\0` the file's own EXIF began with, if it did: writers
+ * differ on it, so the form is kept for whatever turned the picture by it.
+ */
+function stripWebp(buf, { orientation = 1 } = {}) {
+  const list = webpChunks(buf)
+  if (!list) return null
+  const addExif = orientation !== 1 && list.some((c) => c.fourcc === 'VP8X')
+  const exif = list.find((c) => c.fourcc === 'EXIF')
+  const prefixed = Boolean(exif) && holds(buf, exif.data, 'Exif\0\0')
+  const parts = []
+  for (const c of list) {
+    if (!WEBP_KEPT.has(c.fourcc)) continue
+    if (c.fourcc === 'VP8X') {
+      const copy = Buffer.from(buf.subarray(c.start, c.end)) // a copy: its flags change
+      copy[8] = (copy[8] & ~(WEBP_EXIF | WEBP_XMP)) | (addExif ? WEBP_EXIF : 0)
+      parts.push(copy)
+      continue
+    }
+    parts.push(buf.subarray(c.start, c.end))
+  }
+  if (addExif) {
+    const tiff = orientationOnly(orientation)
+    parts.push(webpChunk('EXIF', prefixed ? Buffer.concat([EXIF_ID, tiff]) : tiff))
+  }
+  const body = Buffer.concat(parts)
   const riff = Buffer.alloc(12)
   riff.write('RIFF', 0, 'latin1')
-  riff.writeUInt32LE(body.length + 4, 4)
+  riff.writeUInt32LE(4 + body.length, 4)
   riff.write('WEBP', 8, 'latin1')
   return Buffer.concat([riff, body])
 }
 
-/** A WebP chunk: its type, its size, its data and the byte that pads it to an even length. */
-function webpChunk(type, data) {
-  const head = Buffer.alloc(8)
-  head.write(type, 0, 'latin1')
-  head.writeUInt32LE(data.length, 4)
-  return Buffer.concat([head, data, Buffer.alloc(data.length & 1)])
+// ── GIF ──────────────────────────────────────────────────────────────────────────────────────────
+
+/** The application extensions that change what is drawn: the loop count, and a colour profile. */
+const GIF_KEPT_APPLICATIONS = new Set(['NETSCAPE2.0', 'ANIMEXTS1.0', 'ICCRGBG1012'])
+
+const gifTableSize = (packed) => (packed & 0x80 ? 3 * (1 << ((packed & 7) + 1)) : 0)
+
+/** The GIF's header length and its blocks, or null when the bytes don't parse. */
+function gifBlocks(buf) {
+  if (buf.length < 13 || (latin1(buf, 0, 6) !== 'GIF87a' && latin1(buf, 0, 6) !== 'GIF89a')) return null
+  const head = 13 + gifTableSize(buf[10])
+  const blocks = []
+  let i = head
+  while (i < buf.length) {
+    const kind = buf[i]
+    if (kind === 0x3b) {
+      blocks.push({ kind: 'trailer', start: i, end: i + 1 })
+      return { head, blocks }
+    }
+    if (kind === 0x21) {
+      const label = buf[i + 1]
+      let j = i + 2
+      const identifier = label === 0xff && j < buf.length ? latin1(buf, j + 1, Math.min(buf[j], 11)) : ''
+      while (j < buf.length && buf[j] !== 0) j += 1 + buf[j]
+      if (j >= buf.length) return null
+      blocks.push({ kind: 'extension', label, identifier, start: i, end: j + 1 })
+      i = j + 1
+      continue
+    }
+    if (kind === 0x2c) {
+      if (i + 10 > buf.length) return null
+      let j = i + 10 + gifTableSize(buf[i + 9]) + 1 // and the LZW minimum code size
+      while (j < buf.length && buf[j] !== 0) j += 1 + buf[j]
+      if (j >= buf.length) return null
+      blocks.push({ kind: 'image', start: i, end: j + 1 })
+      i = j + 1
+      continue
+    }
+    return null
+  }
+  return { head, blocks } // no trailer: as a decoder reads it
+}
+
+/** Whether a GIF block stays: frames, the graphic-control and plain-text extensions, and the kept applications. */
+function keepsGifBlock(block) {
+  if (block.kind !== 'extension') return true
+  if (block.label === 0xf9 || block.label === 0x01) return true // graphic control, plain text
+  if (block.label === 0xff) return GIF_KEPT_APPLICATIONS.has(block.identifier)
+  return false // comments, and extensions this doesn't name
+}
+
+/** The GIF without its comments and the application extensions that don't change what is drawn. */
+function stripGif(buf) {
+  const walked = gifBlocks(buf)
+  if (!walked) return null
+  return Buffer.concat([buf.subarray(0, walked.head), ...walked.blocks.filter(keepsGifBlock).map((b) => buf.subarray(b.start, b.end))])
+}
+
+// ── HEIF: HEIC and AVIF ──────────────────────────────────────────────────────────────────────────
+
+/** The boxes from `start` to `end`, each `{ type, start, header, end }`; the walk stops at the first that doesn't fit. */
+function isoBoxes(buf, start, end) {
+  const out = []
+  let i = start
+  while (i + 8 <= end) {
+    let size = u32be(buf, i)
+    let header = 8
+    if (size === 1) {
+      if (i + 16 > end) break
+      size = u64be(buf, i + 8)
+      header = 16
+    } else if (size === 0) size = end - i // to the end
+    if (size < header || i + size > end) break
+    out.push({ type: latin1(buf, i + 4, 4), start: i, header, end: i + size })
+    i += size
+  }
+  return out
+}
+
+/** An unsigned field of 0, 2, 4 or 8 bytes, as `iloc` sizes them; NaN for any other size. */
+function sized(buf, i, size) {
+  if (size === 0) return 0
+  if (size === 2) return u16be(buf, i)
+  if (size === 4) return u32be(buf, i)
+  if (size === 8) return u64be(buf, i)
+  return NaN
+}
+
+/** The ids of the EXIF items `iinf` names, and of its XMP, a `mime` item. */
+function privateHeifItems(buf, iinf) {
+  const ids = new Set()
+  const version = buf[iinf.start + iinf.header]
+  const first = iinf.start + iinf.header + 4 + (version === 0 ? 2 : 4)
+  for (const infe of isoBoxes(buf, first, iinf.end)) {
+    if (infe.type !== 'infe') continue
+    const v = buf[infe.start + infe.header]
+    if (v < 2) continue // an item is typed from version 2
+    let p = infe.start + infe.header + 4
+    const id = v === 2 ? u16be(buf, p) : u32be(buf, p)
+    p += (v === 2 ? 2 : 4) + 2 // its id, then its protection index
+    const type = latin1(buf, p, 4)
+    p += 4
+    if (type === 'Exif') ids.add(id)
+    if (type === 'mime') {
+      // The item's name comes first, then its content type, each ending in a zero.
+      let name = p
+      while (name < infe.end && buf[name] !== 0) name++
+      let end = name + 1
+      while (end < infe.end && buf[end] !== 0) end++
+      if (/xmp|rdf\+xml/i.test(latin1(buf, name + 1, end - name - 1))) ids.add(id)
+    }
+  }
+  return ids
+}
+
+/** Where `iloc` places each wanted item's bytes: `[{ method, start, length }]`. */
+function heifItemExtents(buf, iloc, wanted) {
+  const out = []
+  const version = buf[iloc.start + iloc.header]
+  let p = iloc.start + iloc.header + 4
+  const offsetSize = buf[p] >> 4
+  const lengthSize = buf[p] & 15
+  const baseSize = buf[p + 1] >> 4
+  const indexSize = version === 1 || version === 2 ? buf[p + 1] & 15 : 0
+  p += 2
+  const count = version < 2 ? u16be(buf, p) : u32be(buf, p)
+  p += version < 2 ? 2 : 4
+  for (let n = 0; n < count && p < iloc.end; n++) {
+    const id = version < 2 ? u16be(buf, p) : u32be(buf, p)
+    p += version < 2 ? 2 : 4
+    let method = 0
+    if (version === 1 || version === 2) {
+      method = u16be(buf, p) & 15
+      p += 2
+    }
+    p += 2 // the data reference index
+    const base = sized(buf, p, baseSize)
+    p += baseSize
+    const extents = u16be(buf, p)
+    p += 2
+    for (let e = 0; e < extents; e++) {
+      p += indexSize
+      const offset = sized(buf, p, offsetSize)
+      p += offsetSize
+      const length = sized(buf, p, lengthSize)
+      p += lengthSize
+      if (!Number.isFinite(base + offset + length)) return out // a field size `iloc` can't have
+      if (wanted.has(id)) out.push({ method, start: base + offset, length })
+    }
+  }
+  return out
+}
+
+/**
+ * Where a HEIF file's EXIF and XMP bytes lie, as offsets in the file: in the file itself
+ * (construction method 0, usually in `mdat`), or in `meta`'s own `idat` (method 1). An item this
+ * can't place safely, inside another item (method 2) or in an extent of length 0 ("to the end"), is
+ * left as it is rather than guessed at.
+ */
+function privateHeifPlaces(meta, at) {
+  const root = isoBoxes(meta, 0, meta.length)[0]
+  if (!root || root.type !== 'meta') return []
+  const children = isoBoxes(meta, root.start + root.header + 4, root.end) // `meta` is a full box
+  const iinf = children.find((b) => b.type === 'iinf')
+  const iloc = children.find((b) => b.type === 'iloc')
+  const idat = children.find((b) => b.type === 'idat')
+  if (!iinf || !iloc) return []
+  const wanted = privateHeifItems(meta, iinf)
+  if (!wanted.size) return []
+  const places = []
+  for (const { method, start, length } of heifItemExtents(meta, iloc, wanted)) {
+    if (!(length > 0)) continue
+    if (method === 0) places.push({ start, length })
+    else if (method === 1 && idat && idat.start + idat.header + start + length <= idat.end) {
+      places.push({ start: at + idat.start + idat.header + start, length })
+    }
+  }
+  return places
+}
+
+/**
+ * A HEIF file (a HEIC or an AVIF) with its EXIF and XMP zeroed where they lie, so no size or offset
+ * moves. The picture's colour profile (`colr`) and turn (`irot`) are properties of the image item,
+ * which this leaves alone, and an item's EXIF is not what turns a HEIF picture. The same bytes when
+ * there is nothing to zero; null when the file holds no `meta` to read.
+ */
+function zeroHeifItems(buf) {
+  const meta = isoBoxes(buf, 0, buf.length).find((b) => b.type === 'meta')
+  if (!meta) return null
+  const places = privateHeifPlaces(buf.subarray(meta.start, meta.end), meta.start).filter((p) => p.start + p.length <= buf.length)
+  if (!places.length) return buf
+  const out = Buffer.from(buf) // a copy: the caller's bytes stay as they are
+  for (const p of places) out.fill(0, p.start, p.start + p.length)
+  return out
 }
