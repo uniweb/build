@@ -258,6 +258,21 @@ describe('prepareImage — a HEIF file: an AVIF, or a HEIC this machine cannot d
     if (!out.converted) expect(out.bytes.length).toBe(input.length)
   })
 
+  it('⭐ a HEIC named .jpg is stripped as the HEIC it is, and reported: by its name it kept everything', async () => {
+    const input = readFileSync(new URL('./fixtures/phone-hevc.heic', import.meta.url))
+    const out = await prepareImage(input, 'jpg')
+    expect(out.bytes.includes(Buffer.from('PhoneMaker'))).toBe(false)
+    if (!out.converted) expect(out).toMatchObject({ ext: 'jpg', unreadable: true })
+    if (!out.converted) expect(out.bytes.equals(withoutPrivateMetadata(input, 'heic'))).toBe(true)
+  })
+
+  it('a JPEG named .png is stripped as a JPEG', async () => {
+    const jpeg = await noise(32, 24).withExif({ IFD0: { Make: 'PhoneMaker' } }).jpeg().toBuffer()
+    const out = withoutPrivateMetadata(jpeg, 'png')
+    expect(out.includes(Buffer.from('PhoneMaker'))).toBe(false)
+    expect(out.equals(withoutPrivateMetadata(jpeg, 'jpg'))).toBe(true)
+  })
+
   it('a file that is not boxes is returned as it is', () => {
     const junk = Buffer.from('not a picture at all')
     expect(withoutPrivateMetadata(junk, 'heic')).toBe(junk)

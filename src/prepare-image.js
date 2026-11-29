@@ -99,8 +99,10 @@ export async function prepareImage(bytes, ext, { quality = IMAGE_RULE.quality, k
   } catch {
     // Not decodable here (HEIC with HEVC, BMP), or too large for WebP (over 16383 px a side). A
     // file every browser draws is still kept without its private data; one that isn't, or that
-    // nothing here could read, is reported, since a page may not show it.
-    const drawn = DRAWN_EVERYWHERE.has(kind)
+    // nothing here could read, is reported, since a page may not show it. What a file is comes from
+    // its bytes where they say, so a HEIC named `.jpg` is reported too.
+    const actual = formatOfBytes(bytes)
+    const drawn = actual ? DRAWN_FORMATS.has(actual) : DRAWN_EVERYWHERE.has(kind)
     return {
       bytes: withoutPrivateMetadata(bytes, kind),
       ext: kind,
@@ -138,6 +140,8 @@ const FORMATS = { jpg: 'jpeg', jpeg: 'jpeg', jpe: 'jpeg', jfif: 'jpeg', png: 'pn
  *   offset unchanged, its colour profile and turn untouched.
  * - Anything else, or a file that doesn't parse as its format, is returned as it is.
  *
+ * A file is stripped as what its bytes are, and as its extension says only when the bytes don't say:
+ * a phone's HEIC saved as `photo.jpg` is a HEIC, and stripped as a JPEG it would keep everything.
  * `@uniweb/sdk/media` holds the same rule for what a member uploads in the browser, and gives the
  * same bytes for the same file.
  *
@@ -147,7 +151,7 @@ const FORMATS = { jpg: 'jpeg', jpeg: 'jpeg', jpe: 'jpeg', jfif: 'jpeg', png: 'pn
  */
 export function withoutPrivateMetadata(bytes, ext) {
   let out = null
-  switch (FORMATS[extOf(ext)]) {
+  switch (FORMATS[formatOfBytes(bytes)] ?? FORMATS[extOf(ext)]) {
     case 'jpeg':
       out = stripJpeg(bytes, { orientation: jpegOrientation(bytes) })
       break
@@ -184,6 +188,32 @@ const u16be = (buf, i) => (at(buf, i) << 8) | at(buf, i + 1)
 const u32be = (buf, i) => ((at(buf, i) << 24) >>> 0) + (at(buf, i + 1) << 16) + (at(buf, i + 2) << 8) + at(buf, i + 3)
 const u32le = (buf, i) => at(buf, i) + (at(buf, i + 1) << 8) + (at(buf, i + 2) << 16) + ((at(buf, i + 3) << 24) >>> 0)
 const u64be = (buf, i) => u32be(buf, i) * 2 ** 32 + u32be(buf, i + 4)
+
+// ── What a picture is ───────────────────────────────────────────────────────────────────────────
+
+const HEIF_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1'])
+const AVIF_BRANDS = new Set(['avif', 'avis'])
+
+/** The format of a picture's first bytes, or null for one this doesn't strip (a TIFF, a BMP, an SVG…). */
+function formatOfBytes(buf) {
+  if (!buf || buf.length < 4) return null
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpeg'
+  if (buf[0] === 0x89 && holds(buf, 1, 'PNG\r\n\x1a\n')) return 'png'
+  if (holds(buf, 0, 'GIF87a') || holds(buf, 0, 'GIF89a')) return 'gif'
+  if (holds(buf, 0, 'RIFF') && holds(buf, 8, 'WEBP')) return 'webp'
+  if (holds(buf, 4, 'ftyp')) {
+    // The `ftyp` box's brands: the major one, then the compatible ones. An AVIF names `mif1` too.
+    const end = Math.min(u32be(buf, 0) || buf.length, buf.length, 64)
+    const brands = [latin1(buf, 8, 4)]
+    for (let i = 16; i + 4 <= end; i += 4) brands.push(latin1(buf, i, 4))
+    if (brands.some((b) => AVIF_BRANDS.has(b))) return 'avif'
+    if (brands.some((b) => HEIF_BRANDS.has(b))) return 'heic'
+  }
+  return null
+}
+
+/** The formats every browser draws, as `formatOfBytes` names them. */
+const DRAWN_FORMATS = new Set(['jpeg', 'png', 'gif', 'webp'])
 
 // ── EXIF: the orientation, kept alone ────────────────────────────────────────────────────────────
 
