@@ -55,6 +55,7 @@ import { siteSelfScope } from '../uwx/self-scope.js'
 import { refuseUnreadableAddress } from './site-address.js'
 import { warnOutsideVocabulary } from './vocabulary-warnings.js'
 import { warnPlacementsNotOffered } from './placement-warnings.js'
+import { extensionSectionTypes, noteUnknownSectionType } from './unknown-section-type.js'
 import { atomicPageConfig, isAtomicPageKey, warnPageKeysNamingParams } from './page-settings.js'
 import { noteParamsNamedForContent } from './params-named-for-content.js'
 import { markdownToProseMirror } from '@uniweb/content-reader'
@@ -439,6 +440,9 @@ let sectionTypes = null
 
 /** The site being collected, so a warning names a file as its author sees it. Reset per collect, as `yamlFailures` is. */
 let collectRoot = null
+
+/** The section types the site's workspace extensions offer, and whether it loads one whose types only the runtime knows (`./unknown-section-type.js`). */
+let collectExtensions = { names: new Set(), unread: 0 }
 
 /**
  * Say each value the file's YAML cut short at a `#` its author meant as part of it — a
@@ -1340,6 +1344,7 @@ async function processMarkdownFile(filePath, id, siteRoot, defaultStableId = nul
   // ⭐ The foundation's section types only for a file of the site being collected: the push reads its
   // files through this function too, after a collect of another site may have left that one's here.
   const typesHere = collectRoot === siteRoot ? sectionTypes : null
+  noteUnknownSectionType(type || null, typesHere, { extensionTypes: collectExtensions.names, extensions: collectExtensions.unread > 0, warn: warnHere })
   warnPlacementsNotOffered(proseMirrorContent, type || null, typesHere, warnHere)
   if (pageConfig) warnPageKeysNamingParams(pageConfig, type || null, typesHere, warnHere)
   noteParamsNamedForContent({ ...params, ...props }, type || null, typesHere, { file: filePath, warn: warnHere })
@@ -2683,12 +2688,14 @@ export async function collectSiteContent(sitePath, options = {}) {
   yamlFailures = []
   sectionTypes = null
   collectRoot = sitePath
+  collectExtensions = { names: new Set(), unread: 0 }
 
   // Read site config and raw theme config
   const siteConfig = await readYamlFile(join(sitePath, configFile))
   // What each section type honours — read before any section is, so a file asking
   // for a placement its type does not offer is told (`./placement-warnings.js`).
   sectionTypes = await foundationSections(sitePath, siteConfig)
+  collectExtensions = await extensionSectionTypes(sitePath, siteConfig, base)
   refuseRetiredServiceKeys(siteConfig, configFile)
   refuseRetiredIconKey(siteConfig, configFile)
   refuseUnreadableAddress(siteConfig, configFile)
