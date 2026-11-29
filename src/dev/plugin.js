@@ -41,7 +41,6 @@ const UNWATCHABLE_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage'])
  *
  * Enumerating subdirectories rather than naming them keeps this correct across
  * every foundation layout — `sections/`, `components/`, `utils/`, `layouts/`,
- * whatever extra section paths `defineFoundationConfig({ sections })` declares,
  * and whatever a given project happens to call its folders.
  *
  * Known limitation: a top-level directory created after the server starts is

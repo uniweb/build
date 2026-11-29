@@ -213,7 +213,7 @@ describe('what lowering could not read stops the build, said once, when the sche
     meta('Hero', { content: { title: 'T', zork: 'Z' }, data: { team: '@std/person' } })
     const warnings = []
     vi.spyOn(console, 'warn').mockImplementation((message) => warnings.push(message))
-    const schema = await buildSchema(dir, undefined, null, { strict: false })
+    const schema = await buildSchema(dir, null, { strict: false })
     expect(schema.Hero.data).toEqual({ team: '@std/person' })
     expect(warnings.join('\n')).toMatch(/Warning: Hero \(meta\.js\): `content.zork` is not a content element.*The foundation's build stops on it/)
   })

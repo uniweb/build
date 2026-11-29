@@ -11,6 +11,7 @@ import { writeFile, mkdir, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { buildSchema } from './schema.js'
+import { refuseSectionPaths } from './foundation/sections-folder.js'
 import { generateEntryPoint, shouldRegenerateForFile } from './generate-entry.js'
 import { processAllPreviews } from './images.js'
 import { generateFoundationVars } from './theme/index.js'
@@ -37,8 +38,8 @@ const warnedUnreadLibraries = new Set()
 /**
  * Build schema.json with preview image references
  */
-async function buildSchemaWithPreviews(srcDir, outDir, isProduction, sectionPaths, derivedSupports) {
-  const schema = await buildSchema(srcDir, sectionPaths, derivedSupports)
+async function buildSchemaWithPreviews(srcDir, outDir, isProduction, derivedSupports) {
+  const schema = await buildSchema(srcDir, derivedSupports)
 
   // Process preview images
   const { schema: schemaWithImages, totalImages } = await processAllPreviews(
@@ -419,8 +420,8 @@ export function foundationBuildPlugin(options = {}) {
     srcDir = 'src',
     generateEntry = true,
     entryFileName = '_entry.generated.js',
-    sections: sectionPaths,
   } = options
+  refuseSectionPaths(options.sections, 'The foundation plugin', srcDir)
 
   let resolvedSrcDir
   let resolvedOutDir
@@ -438,7 +439,7 @@ export function foundationBuildPlugin(options = {}) {
       const root = config.root || process.cwd()
       const srcPath = resolve(root, srcDir)
       const entryPath = join(srcPath, entryFileName)
-      await generateEntryPoint(srcPath, entryPath, { sectionPaths })
+      await generateEntryPoint(srcPath, entryPath)
     },
 
     async configResolved(config) {
@@ -508,7 +509,6 @@ export function foundationBuildPlugin(options = {}) {
         resolvedSrcDir,
         outDir,
         isProduction,
-        sectionPaths,
         derivedSupports
       )
 
@@ -577,8 +577,8 @@ export function foundationDevPlugin(options = {}) {
   const {
     srcDir = 'src',
     entryFileName = '_entry.generated.js',
-    sections: sectionPaths,
   } = options
+  refuseSectionPaths(options.sections, 'The foundation plugin', srcDir)
 
   let resolvedSrcDir
   let libraryDirs = []
@@ -591,7 +591,7 @@ export function foundationDevPlugin(options = {}) {
       const root = config.root || process.cwd()
       const srcPath = resolve(root, srcDir)
       const entryPath = join(srcPath, entryFileName)
-      await generateEntryPoint(srcPath, entryPath, { sectionPaths })
+      await generateEntryPoint(srcPath, entryPath)
     },
 
     configResolved(config) {
@@ -612,7 +612,7 @@ export function foundationDevPlugin(options = {}) {
         console.log(`[foundation] ${reason}, regenerating entry...`)
         const entryPath = join(resolvedSrcDir, entryFileName)
         try {
-          await generateEntryPoint(resolvedSrcDir, entryPath, { sectionPaths })
+          await generateEntryPoint(resolvedSrcDir, entryPath)
           server.ws.send({ type: 'full-reload' })
         } catch (err) {
           // The last good entry stays, and the page shows why: a `meta.js` that does not load, or a

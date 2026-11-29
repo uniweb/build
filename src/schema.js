@@ -4,10 +4,9 @@
  * Discovers section type meta files and loads them for schema.json generation.
  * Schema data is for editor-time only, not runtime.
  *
- * Discovery rules:
- * - sections/ root: bare files and folders are addressable by default (implicit empty meta)
- * - sections/ nested: meta.js required for addressability
- * - Additional paths (via config): meta.js required for addressability
+ * Discovery rules, in sections/ alone:
+ * - root: bare files and folders are addressable by default (implicit empty meta)
+ * - nested, at any depth: meta.js required for addressability
  */
 
 import { readdir, readFile, rm } from 'node:fs/promises'
@@ -35,6 +34,7 @@ import { RENAMED_SERVICES } from './uwx/services-request.js'
 import { resolveDefaultLayout } from './foundation/default-layout.js'
 import { foundationNameOf, splitFoundationName } from './foundation-name.js'
 import { resolveFoundationSrcDir } from './utils/foundation-source-root.js'
+import { SECTIONS_PATH } from './foundation/sections-folder.js'
 
 // Component meta file name
 const META_FILE_NAME = 'meta.js'
@@ -42,16 +42,8 @@ const META_FILE_NAME = 'meta.js'
 // Foundation authored-declarations file name.
 const FOUNDATION_FILE_NAMES = ['main.js']
 
-// Default paths to scan for section types (relative to srcDir).
-// Exported so dev-server watchers can derive their watch surface from the same
-// value discovery uses, instead of re-typing the literal and drifting from it.
-export const DEFAULT_SECTION_PATHS = ['sections']
-
 // Extensions recognized as component entry files
 const COMPONENT_EXTENSIONS = new Set(['.jsx', '.tsx', '.js', '.ts'])
-
-// The primary sections path where relaxed discovery applies
-const SECTIONS_PATH = 'sections'
 
 // The layouts path where layout components are discovered
 export const LAYOUTS_PATH = 'layouts'
@@ -1102,73 +1094,14 @@ async function discoverNestedSections(srcDir, parentFullPath, parentRelPath, com
 }
 
 /**
- * Discover section types in a non-sections path (meta.js required)
+ * Discover all section types in a foundation: those in its `sections/`, the one place they are
+ * (bare files and folders at its root; below it, a folder with a meta.js, at any depth).
  *
  * @param {string} srcDir - Source directory (e.g., 'src')
- * @param {string} relativePath - Path relative to srcDir
  * @returns {Object} Map of sectionTypeName -> { name, path, ...meta }
  */
-async function discoverExplicitSectionsInPath(srcDir, relativePath) {
-  const fullPath = join(srcDir, relativePath)
-
-  if (!existsSync(fullPath)) {
-    return {}
-  }
-
-  const entries = await readdir(fullPath, { withFileTypes: true })
-  const components = {}
-
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue
-
-    const componentDir = join(fullPath, entry.name)
-    const result = await loadComponentMeta(componentDir)
-
-    if (result && result.meta) {
-      // Check if explicitly hidden from discovery
-      if (result.meta.hidden) {
-        continue
-      }
-
-      components[entry.name] = buildComponentEntry(entry.name, join(relativePath, entry.name), result.meta)
-    }
-  }
-
-  return components
-}
-
-/**
- * Discover all section types in a foundation
- *
- * For the 'sections' path: relaxed discovery (bare files and folders at root,
- * meta.js required for nested levels).
- * For other paths: strict discovery (meta.js required).
- *
- * @param {string} srcDir - Source directory (e.g., 'src')
- * @param {string[]} [sectionPaths] - Paths to scan for section types (relative to srcDir).
- *                                    Default: ['sections']
- * @returns {Object} Map of sectionTypeName -> { name, path, ...meta }
- */
-export async function discoverComponents(srcDir, sectionPaths = DEFAULT_SECTION_PATHS) {
-  const sections = {}
-
-  for (const relativePath of sectionPaths) {
-    // Use relaxed discovery for the primary sections path
-    const found = relativePath === SECTIONS_PATH
-      ? await discoverSectionsInPath(srcDir, relativePath)
-      : await discoverExplicitSectionsInPath(srcDir, relativePath)
-
-    for (const [name, meta] of Object.entries(found)) {
-      if (sections[name]) {
-        // Section type already found in an earlier path — skip (first wins)
-        console.warn(`Warning: Section type "${name}" found in multiple paths. Using ${sections[name].path}, ignoring ${meta.path}`)
-        continue
-      }
-      sections[name] = meta
-    }
-  }
-
-  return sections
+export async function discoverComponents(srcDir) {
+  return discoverSectionsInPath(srcDir, SECTIONS_PATH)
 }
 
 /**
@@ -1431,7 +1364,6 @@ export function reportPlacementDeclarations(components, { strict = true } = {}) 
  * - Declarations from main.js (name, vars, etc.)
  *
  * @param {string} srcDir - Source directory
- * @param {string[]} [sectionPaths] - Paths to scan for section types
  * @param {{services: string[], blind: boolean}} [derivedSupports] - what the
  *   module graph says this foundation reaches for (`foundation/derive-supports.js`).
  *   Omitted on a dev rebuild, where nothing reads the result.
@@ -1442,7 +1374,7 @@ export function reportPlacementDeclarations(components, { strict = true } = {}) 
  *   the foundation's build is what stops, and a site step that threw would lose every
  *   declaration in silence (it falls back to a schema.json, or to none).
  */
-export async function buildSchema(srcDir, sectionPaths, derivedSupports = null, { strict = true } = {}) {
+export async function buildSchema(srcDir, derivedSupports = null, { strict = true } = {}) {
   // Load identity from package.json
   const identity = await loadPackageJson(srcDir)
 
@@ -1453,7 +1385,7 @@ export async function buildSchema(srcDir, sectionPaths, derivedSupports = null, 
   checkPlaceholders(foundationConfig.placeholders, { strict })
 
   // Discover section types
-  const components = await discoverComponents(srcDir, sectionPaths)
+  const components = await discoverComponents(srcDir)
   reportPlacementDeclarations(components, { strict })
 
   // Resolve the data schemas the foundation DEFINES — every file in its `schemas/`
@@ -1599,9 +1531,8 @@ export async function buildSchema(srcDir, sectionPaths, derivedSupports = null, 
  * Get list of section type names
  *
  * @param {string} srcDir - Source directory
- * @param {string[]} [sectionPaths] - Paths to scan for section types
  */
-export async function getExposedComponents(srcDir, sectionPaths) {
-  const components = await discoverComponents(srcDir, sectionPaths)
+export async function getExposedComponents(srcDir) {
+  const components = await discoverComponents(srcDir)
   return Object.keys(components)
 }

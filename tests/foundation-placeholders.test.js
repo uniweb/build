@@ -54,7 +54,7 @@ describe('a foundation’s placeholders: declaration', () => {
     write('main.js', "export default { name: '@acme/shop', placeholders: { currency: { type: 'money' } } }\n")
     const warnings = []
     vi.spyOn(console, 'warn').mockImplementation((message) => warnings.push(message))
-    const schema = await buildSchema(dir, undefined, null, { strict: false })
+    const schema = await buildSchema(dir, null, { strict: false })
     expect(schema._self.placeholders).toEqual({ currency: { type: 'money' } })
     expect(warnings.join('\n')).toMatch(/placeholders is not a valid field map/)
   })

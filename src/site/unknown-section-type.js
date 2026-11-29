@@ -34,7 +34,7 @@ export async function extensionSectionTypes(sitePath, siteConfig, base = '/') {
       continue
     }
     try {
-      const schema = await buildSchema(resolveFoundationSrcPath(dir), undefined, null, { strict: false })
+      const schema = await buildSchema(resolveFoundationSrcPath(dir), null, { strict: false })
       for (const type of Object.keys(schema || {})) if (!type.startsWith('_') && type !== 'dataSchemas') names.add(type)
     } catch {
       unread++

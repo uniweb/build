@@ -2,6 +2,9 @@ import { mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { discoverComponents, loadFoundationConfig, reportPlacementDeclarations } from '../src/schema.js'
+import { refuseSectionPaths } from '../src/foundation/sections-folder.js'
+import { defineFoundationConfig } from '../src/foundation/config.js'
+import { foundationPlugin } from '../src/vite-foundation-plugin.js'
 // The build's titles come from the package editors read them with — one copy.
 import { inferTitle } from '@uniweb/schemas/component'
 
@@ -67,7 +70,7 @@ describe('sections/ discovery', () => {
     fresh()
     touch('sections/CTA.jsx', 'export default function CTA() {}')
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.CTA).toBeDefined()
     expect(result.CTA.name).toBe('CTA')
     expect(result.CTA.title).toBeUndefined()
@@ -79,7 +82,7 @@ describe('sections/ discovery', () => {
     fresh()
     touch('sections/Hero/Hero.jsx', 'export default function Hero() {}')
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.Hero).toBeDefined()
     expect(result.Hero.name).toBe('Hero')
     expect(result.Hero.title).toBeUndefined()
@@ -90,7 +93,7 @@ describe('sections/ discovery', () => {
     fresh()
     touch('sections/Footer/index.jsx', 'export default function Footer() {}')
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.Footer).toBeDefined()
   })
 
@@ -99,7 +102,7 @@ describe('sections/ discovery', () => {
     touch('sections/Features/Features.jsx', 'export default function Features() {}')
     writeMeta('sections/Features/meta.js', { title: 'Feature Grid', category: 'content' })
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.Features).toBeDefined()
     expect(result.Features.title).toBe('Feature Grid')
     expect(result.Features.category).toBe('content')
@@ -110,7 +113,7 @@ describe('sections/ discovery', () => {
     touch('sections/TeamRoster/TeamRoster.jsx', 'export default function TeamRoster() {}')
     writeMeta('sections/TeamRoster/meta.js', { category: 'about' })
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.TeamRoster.title).toBeUndefined()
     expect(result.TeamRoster.category).toBe('about')
   })
@@ -120,7 +123,7 @@ describe('sections/ discovery', () => {
     touch('sections/CTA/CTA.jsx', 'export default function CTA() {}')
     writeMeta('sections/CTA/meta.js', { title: 'Call to Action' })
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.CTA.title).toBe('Call to Action')
   })
 
@@ -131,7 +134,7 @@ describe('sections/ discovery', () => {
     touch('sections/Tabs/Tab/Tab.jsx', 'export default function Tab() {}')
     writeMeta('sections/Tabs/Tab/meta.js', { title: 'Single Tab' })
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.Tabs).toBeDefined()
     expect(result.Tab).toBeDefined()
     expect(result.Tab.title).toBe('Single Tab')
@@ -143,7 +146,7 @@ describe('sections/ discovery', () => {
     touch('sections/Hero/Hero.jsx', 'export default function Hero() {}')
     touch('sections/Hero/Cards.jsx', 'export default function Cards() {}')
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.Hero).toBeDefined()
     expect(result.Cards).toBeUndefined()
   })
@@ -168,7 +171,7 @@ describe('sections/ discovery', () => {
     touch('sections/Layout/Header/Header.jsx', 'export default function Header() {}')
     writeMeta('sections/Layout/Header/meta.js', { title: 'Header' })
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.Layout).toBeDefined()
     expect(result.Header).toBeDefined()
     expect(result.Header.path).toBe(join('sections', 'Layout', 'Header'))
@@ -179,7 +182,7 @@ describe('sections/ discovery', () => {
     touch('sections/Hero.jsx', 'export default function Hero() {}')
     touch('sections/Hero/Hero.jsx', 'export default function Hero() {}')
 
-    await expect(discoverComponents(tmpRoot, ['sections']))
+    await expect(discoverComponents(tmpRoot))
       .rejects.toThrow(/Name collision/)
   })
 
@@ -189,7 +192,7 @@ describe('sections/ discovery', () => {
     touch('sections/constants.ts', 'export const y = 2')
     touch('sections/Hero.jsx', 'export default function Hero() {}')
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.Hero).toBeDefined()
     expect(result.utils).toBeUndefined()
     expect(result.constants).toBeUndefined()
@@ -199,7 +202,7 @@ describe('sections/ discovery', () => {
     fresh()
     touch('sections/helpers/utils.js', 'export const x = 1')
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(Object.keys(result)).toHaveLength(0)
   })
 
@@ -208,7 +211,7 @@ describe('sections/ discovery', () => {
     // Directory with only non-entry files
     touch('sections/Empty/readme.md', '# Empty')
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.Empty).toBeUndefined()
   })
 
@@ -217,7 +220,7 @@ describe('sections/ discovery', () => {
     touch('sections/Internal/Internal.jsx', 'export default function Internal() {}')
     writeMeta('sections/Internal/meta.js', { hidden: true })
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.Internal).toBeUndefined()
   })
 
@@ -225,96 +228,71 @@ describe('sections/ discovery', () => {
     fresh()
     touch('sections/Card.tsx', 'export default function Card() {}')
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.Card).toBeDefined()
     expect(result.Card.entryFile).toBe('Card.tsx')
   })
 
   it('returns empty object when sections/ does not exist', async () => {
     fresh()
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result).toEqual({})
   })
 })
 
-// ── Extra paths (strict rules — meta.js required) ────────────────────
+// ── Section types live in sections/ alone ────────────────────────────
 
-describe('extra section paths (strict)', () => {
+describe('section types live in sections/ alone', () => {
   afterEach(cleanup)
 
-  it('does NOT discover folder without meta.js', async () => {
+  it('finds a group of them as a folder inside sections/', async () => {
     fresh()
-    touch('widgets/Hero/Hero.jsx', 'export default function Hero() {}')
+    touch('sections/marketing/Offer/Offer.jsx', 'export default function Offer() {}')
+    writeMeta('sections/marketing/Offer/meta.js', { title: 'Offer' })
 
-    const result = await discoverComponents(tmpRoot, ['widgets'])
-    expect(result.Hero).toBeUndefined()
+    const result = await discoverComponents(tmpRoot)
+    expect(result.Offer.path).toBe('sections/marketing/Offer')
+    expect(result.Offer.title).toBe('Offer')
   })
 
-  it('discovers folder with meta.js', async () => {
-    fresh()
-    touch('widgets/Hero/Hero.jsx', 'export default function Hero() {}')
-    writeMeta('widgets/Hero/meta.js', { title: 'Hero Banner' })
-
-    const result = await discoverComponents(tmpRoot, ['widgets'])
-    expect(result.Hero).toBeDefined()
-    expect(result.Hero.title).toBe('Hero Banner')
-  })
-
-  it('carries no title when meta.js declares none', async () => {
-    fresh()
-    touch('widgets/TeamRoster/TeamRoster.jsx', 'export default function TeamRoster() {}')
-    writeMeta('widgets/TeamRoster/meta.js', { category: 'about' })
-
-    const result = await discoverComponents(tmpRoot, ['widgets'])
-    expect(result.TeamRoster.title).toBeUndefined()
-  })
-
-  it('does NOT discover bare files', async () => {
-    fresh()
-    touch('widgets/CTA.jsx', 'export default function CTA() {}')
-
-    const result = await discoverComponents(tmpRoot, ['widgets'])
-    expect(result.CTA).toBeUndefined()
-  })
-})
-
-// ── Multi-path discovery (first wins) ────────────────────────────────
-
-describe('multi-path discovery', () => {
-  afterEach(cleanup)
-
-  it('sections wins over extra path (first path wins)', async () => {
+  it('finds none in a folder beside sections/, with a meta.js or without', async () => {
     fresh()
     touch('sections/Hero.jsx', 'export default function Hero() {}')
-    touch('widgets/Hero/Hero.jsx', 'export default function Hero() {}')
-    writeMeta('widgets/Hero/meta.js', { title: 'Widget Hero' })
-
-    const result = await discoverComponents(tmpRoot, ['sections', 'widgets'])
-    // sections/ found it first as a bare file — the widget's title is not on it
-    expect(result.Hero.path).toBe('sections')
-    expect(result.Hero.title).toBeUndefined()
-  })
-
-  it('falls through to extra path when not in sections', async () => {
-    fresh()
     touch('widgets/Legacy/Legacy.jsx', 'export default function Legacy() {}')
     writeMeta('widgets/Legacy/meta.js', { title: 'Legacy Widget' })
-
-    const result = await discoverComponents(tmpRoot, ['sections', 'widgets'])
-    expect(result.Legacy).toBeDefined()
-    expect(result.Legacy.title).toBe('Legacy Widget')
-  })
-
-  it('default paths only include sections', async () => {
-    fresh()
-    touch('sections/Hero.jsx', 'export default function Hero() {}')
     touch('components/Banner/Banner.jsx', 'export default function Banner() {}')
     writeMeta('components/Banner/meta.js', { title: 'Banner' })
 
-    // Using default paths (no explicit paths argument)
     const result = await discoverComponents(tmpRoot)
-    expect(result.Hero).toBeDefined()
-    expect(result.Banner).toBeUndefined()
+    expect(Object.keys(result)).toEqual(['Hero'])
+  })
+})
+
+// ── The option that named folders beside sections/, retired ──────────
+
+describe('defineFoundationConfig({ sections }), retired', () => {
+  it('stops the foundation build, naming the folders to move into sections/', async () => {
+    await expect(defineFoundationConfig({ sections: ['sections', 'marketing', './widgets/'] })).rejects.toThrow(
+      /^defineFoundationConfig\(\) in vite\.config\.js: `sections` is retired\. Section types live in (src\/)?sections\/, .* Move (src\/)?marketing\/ and (src\/)?widgets\/ into (src\/)?sections\/, then remove the option\.$/
+    )
+  })
+
+  it('says only to remove it when every folder it names is inside sections/', () => {
+    expect(() => refuseSectionPaths(['sections', 'sections/marketing'], 'x', 'src')).toThrow(/^x: `sections` is retired\..* Remove the option\.$/)
+  })
+
+  it('names each folder under a flat foundation\'s root, which has no src/', () => {
+    expect(() => refuseSectionPaths(['widgets'], 'x', '.')).toThrow(/Section types live in sections\/, .* Move widgets\/ into sections\//)
+  })
+
+  it('is refused by the foundation plugin too', () => {
+    expect(() => foundationPlugin({ sections: ['widgets'] })).toThrow(
+      /^The foundation plugin: `sections` is retired\..* Move src\/widgets\/ into src\/sections\//
+    )
+  })
+
+  it('leaves a config that does not set it alone', () => {
+    expect(() => refuseSectionPaths(undefined, 'x')).not.toThrow()
   })
 })
 
@@ -365,7 +343,7 @@ describe('title — carried only when meta.js declares one', () => {
     touch('sections/TeamRoster/TeamRoster.jsx', 'export default function TeamRoster() {}')
     writeMeta('sections/TeamRoster/meta.js', { description: 'People' })
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.TeamRoster).not.toHaveProperty('title')
     expect(result.TeamRoster).not.toHaveProperty('titleInferred')
   })
@@ -374,7 +352,7 @@ describe('title — carried only when meta.js declares one', () => {
     fresh()
     touch('sections/Hero/Hero.jsx', 'export default function Hero() {}')
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.Hero).toEqual({ name: 'Hero', path: join('sections', 'Hero') })
   })
 
@@ -383,7 +361,7 @@ describe('title — carried only when meta.js declares one', () => {
     touch('sections/TeamRoster/TeamRoster.jsx', 'export default function TeamRoster() {}')
     writeMeta('sections/TeamRoster/meta.js', { title: 'Who We Are' })
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.TeamRoster.title).toBe('Who We Are')
     expect(result.TeamRoster).not.toHaveProperty('titleInferred')
   })
@@ -399,7 +377,7 @@ describe('name and path are the build\'s', () => {
     touch('sections/Hero/Hero.jsx', 'export default function Hero() {}')
     writeMeta('sections/Hero/meta.js', { name: 'Big Banner', path: 'elsewhere' })
 
-    const result = await discoverComponents(tmpRoot, ['sections'])
+    const result = await discoverComponents(tmpRoot)
     expect(result.Hero.name).toBe('Hero')
     expect(result.Hero.path).toBe('sections/Hero')
   })

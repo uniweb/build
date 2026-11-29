@@ -37,9 +37,9 @@ import {
   discoverComponents,
   discoverLayoutsInPath,
   loadFoundationConfig,
-  DEFAULT_SECTION_PATHS,
   LAYOUTS_PATH
 } from './schema.js'
+import { SECTIONS_PATH } from './foundation/sections-folder.js'
 import { extractAllRuntimeSchemas, extractAllLayoutRuntimeSchemas, extractFoundationRuntime } from './runtime-schema.js'
 import { resolveDefaultLayout } from './foundation/default-layout.js'
 import { SCHEMA_EXTENSIONS } from './resolve-data-schema.js'
@@ -277,14 +277,10 @@ function detectComponentEntry(srcDir, componentPath, componentName) {
  *
  * @param {string} srcDir - Source directory
  * @param {string} [outputPath] - Output file path (default: srcDir/_entry.generated.js)
- * @param {Object} [options] - Options
- * @param {string[]} [options.sectionPaths] - Paths to scan for section types (relative to srcDir)
  */
-export async function generateEntryPoint(srcDir, outputPath = null, options = {}) {
-  const { sectionPaths } = options
-
+export async function generateEntryPoint(srcDir, outputPath = null) {
   // Discover section types (includes meta from meta.js files)
-  const components = await discoverComponents(srcDir, sectionPaths)
+  const components = await discoverComponents(srcDir)
   const componentNames = Object.keys(components).sort()
 
   if (componentNames.length === 0) {
@@ -410,10 +406,9 @@ const toPosix = path => path.replace(/\\/g, '/')
  * predicate stay in sync — anything this returns is a path that predicate can
  * match, and nothing it matches lies outside these paths.
  *
- * Derived from the same discovery constants `generateEntryPoint` scans, and
- * takes the same `sectionPaths` override, so a foundation that declares extra
- * search paths via `defineFoundationConfig({ sections })` is watched wherever
- * its sections actually live. Foundation folder layout is free-form — `src/`,
+ * Derived from the same discovery constants `generateEntryPoint` scans, so the
+ * watch surface is wherever section types live: `sections/`, at any depth (a type
+ * below its root has a `meta.js`). Foundation folder layout is free-form — `src/`,
  * `foundations/blog/`, `marketing/src/` — but every path here is relative to
  * the resolved source root, so layout does not matter.
  *
@@ -428,12 +423,11 @@ const toPosix = path => path.replace(/\\/g, '/')
  *
  * @param {string} srcDir - Foundation source directory (absolute)
  * @param {Object} [options]
- * @param {string[]} [options.sectionPaths] - Section search paths (relative to srcDir)
  * @param {string[]} [options.libraryDirs] - The folders of the libraries it bundles (absolute)
  * @returns {string[]} Absolute paths to hand to a watcher
  */
 export function getStructuralWatchPaths(srcDir, options = {}) {
-  const { sectionPaths = DEFAULT_SECTION_PATHS, libraryDirs = [] } = options
+  const { libraryDirs = [] } = options
 
   const rootFiles = [
     'meta.js',
@@ -445,7 +439,7 @@ export function getStructuralWatchPaths(srcDir, options = {}) {
   ]
 
   return [
-    ...sectionPaths.map(path => join(srcDir, path)),
+    join(srcDir, SECTIONS_PATH),
     join(srcDir, LAYOUTS_PATH),
     join(srcDir, SCHEMAS_PATH),
     ...rootFiles.map(file => join(srcDir, file)),
@@ -462,12 +456,9 @@ export function getStructuralWatchPaths(srcDir, options = {}) {
  * The content-comparison guard in generateEntryPoint() makes false positives
  * cheap (discovery runs but no write), so we err on the side of regenerating.
  *
- * The bare-file and entry-file rules below are scoped to the primary `sections`
- * path on purpose: that is the only path where relaxed discovery applies.
- * Additional paths declared via `defineFoundationConfig({ sections })` use
- * strict discovery, where a section is only registered once it has a `meta.js`
- * — and the "meta.js anywhere" rule already covers those. Widening the bare-file
- * rule to every configured path would fire on files discovery ignores.
+ * The bare-file and entry-file rules below follow discovery in `sections/`: at its
+ * root a file or a folder's entry file is a section type, and below it a folder
+ * is one only once it has a `meta.js`, which the "meta.js anywhere" rule covers.
  *
  * A file outside the foundation's folder counts only as a `meta.js` in the `sections/` of a
  * library it bundles, which a type the foundation passes on reads (`getStructuralWatchPaths`).

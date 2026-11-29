@@ -31,6 +31,7 @@ import { foundationScopeDefine } from './scope-define.js'
 import { compactOutput } from './compact-output.js'
 import { resolveFoundationSrcDir } from '../utils/foundation-source-root.js'
 import { libraryImports } from './library-imports.js'
+import { refuseSectionPaths } from './sections-folder.js'
 // The ONE definition. This list used to be re-typed here, and again in
 // vite-foundation-plugin.js — three hand-synced copies of "what a foundation
 // externalizes", with nothing binding them. The failure mode of a drift is not
@@ -48,9 +49,6 @@ export { nodeEnvDefine }
  * @param {Object} [options={}] - Configuration options
  * @param {string} [options.entry] - Entry point path (default: 'src/_entry.generated.js')
  * @param {string} [options.fileName] - Output file name (default: 'entry')
- * @param {string[]} [options.sections] - Paths to scan for section types (relative to src/).
- *                                       Default: ['sections']
- *                                       Example: ['sections', 'sections/marketing']
  * @param {string[]} [options.externals] - Additional packages to externalize
  * @param {boolean} [options.includeDefaultExternals] - Include default externals (default: true)
  * @param {Array} [options.plugins] - Additional Vite plugins
@@ -68,12 +66,13 @@ export async function defineFoundationConfig(options = {}) {
   // Source directory derived from package.json::main. `'src'` for legacy
   // nested layouts, `'.'` for flat layouts. The default `entry` follows.
   const srcDir = resolveFoundationSrcDir(foundationRoot)
+  // Section types live in `sections/` alone, at any depth (`refuseSectionPaths`).
+  refuseSectionPaths(options.sections, 'defineFoundationConfig() in vite.config.js', srcDir)
   const defaultEntry = srcDir === '.' ? '_entry.generated.js' : `${srcDir}/_entry.generated.js`
 
   const {
     entry = defaultEntry,
     fileName = 'entry',
-    sections: sectionPaths,
     externals: additionalExternals = [],
     includeDefaultExternals = true,
     plugins: extraPlugins = [],
@@ -116,7 +115,7 @@ export async function defineFoundationConfig(options = {}) {
   // Build the plugins array
   // foundationPlugin handles entry generation and schema building
   const plugins = [
-    foundationPlugin({ srcDir, sections: sectionPaths }),
+    foundationPlugin({ srcDir }),
     // A library outside the workspace's folder resolves what it imports as this foundation does
     // (`library-imports.js`).
     libraryImports({ foundationDir: foundationRoot }),

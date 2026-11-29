@@ -180,18 +180,13 @@ describe('getStructuralWatchPaths', () => {
     }
   })
 
-  it('covers extra section paths declared by the foundation', () => {
-    const paths = getStructuralWatchPaths(src, {
-      sectionPaths: ['sections', 'sections/marketing', 'widgets']
-    })
+  it('covers a group of section types in a folder inside sections/', () => {
+    const paths = getStructuralWatchPaths(src)
 
-    expect(paths).toContain(join(src, 'sections/marketing'))
-    expect(paths).toContain(join(src, 'widgets'))
-
-    // Extra paths use strict discovery — a section there is only registered
-    // once it has a meta.js, and that is what has to reach the predicate.
-    expect(shouldRegenerateForFile(`${src}/widgets/Chart/meta.js`, src)).toBe('meta.js changed')
-    expect(paths.some(p => `${src}/widgets/Chart/meta.js`.startsWith(p + '/'))).toBe(true)
+    // Below the root of sections/, a section type is one once it has a meta.js, and that is
+    // what has to reach the predicate.
+    expect(shouldRegenerateForFile(`${src}/sections/marketing/Offer/meta.js`, src)).toBe('meta.js changed')
+    expect(paths.some(p => `${src}/sections/marketing/Offer/meta.js`.startsWith(p + '/'))).toBe(true)
   })
 
   it('is layout-agnostic — paths are relative to the resolved source root', () => {

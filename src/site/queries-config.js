@@ -490,7 +490,7 @@ export async function foundationSections(siteRoot, siteYml = null) {
     try {
       // Not strict: a declaration the foundation's build stops on is warned of here, and read
       // (`buildSchema`'s `strict`).
-      return await buildSchema(srcDir, undefined, null, { strict: false })
+      return await buildSchema(srcDir, null, { strict: false })
     } catch {
       // a foundation whose source does not read is reported by the build that builds it
     }
