@@ -81,22 +81,30 @@ export function hiddenInSite(content) {
 }
 
 /**
- * The line the dev server prints about what is hidden, or null when nothing is.
+ * The line the dev server prints about what is hidden, or null when nothing is: hidden sections
+ * and pages (`hiddenInSite`), and draft records (`processQueries`' `drafts`). ⛔ Until 2026-11-28
+ * it counted no drafts, so a site whose records are all drafts, as seed data for development is,
+ * showed an empty list in `uniweb dev` with nothing said about why.
  *
  * @param {{ count: { pages: number, sections: number } }} hidden - `hiddenInSite`
  * @param {boolean} shown - whether this server shows what is hidden
+ * @param {number} [drafts=0] - the site's draft records
  * @returns {string|null}
  */
-export function hiddenNote(hidden, shown) {
-  const { pages, sections } = hidden.count
-  if (!pages && !sections) return null
-  const parts = []
-  if (sections) parts.push(`${sections} hidden section${sections === 1 ? '' : 's'}`)
-  if (pages) parts.push(`${pages} hidden page${pages === 1 ? '' : 's'}`)
-  const what = parts.join(' and ')
-  return shown
-    ? `[site-content] Showing ${what}, marked as hidden, and draft records (uniweb dev --hidden)`
-    : `[site-content] Leaving out ${what}, as a published site does. To see them: uniweb dev --hidden`
+export function hiddenNote(hidden, shown, drafts = 0) {
+  const { pages = 0, sections = 0 } = hidden?.count ?? {}
+  if (!pages && !sections && !drafts) return null
+  const list = (parts) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0])
+  const hidden_ = []
+  if (sections) hidden_.push(`${sections} hidden section${sections === 1 ? '' : 's'}`)
+  if (pages) hidden_.push(`${pages} hidden page${pages === 1 ? '' : 's'}`)
+  const draftPart = drafts ? `${drafts} draft record${drafts === 1 ? '' : 's'}` : ''
+  if (!shown) {
+    return `[site-content] Leaving out ${list([...hidden_, draftPart].filter(Boolean))}, as a published site does. To see them: uniweb dev --hidden`
+  }
+  // A section or a page is marked where it shows; a record isn't, so it is named apart.
+  const marked = hidden_.length ? `${list(hidden_)}, marked as hidden` : ''
+  return `[site-content] Showing ${[marked, draftPart].filter(Boolean).join(', and ')} (uniweb dev --hidden)`
 }
 
 /**

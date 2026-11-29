@@ -461,7 +461,7 @@ async function processDataItem(dir, filename, siteRoot, recordsRoot, basePath, c
 async function processDataRecords(data, fileSlug, filepath, where, siteRoot, recordsRoot, basePath, config) {
   // ONE record per file, named by the file (`record-file.js`).
   refuseNotOneRecord(data, where, fileSlug)
-  if (withheld(data, where, config.includeDrafts)) return null
+  if (withheld(data, where, config)) return null
   const item = { slug: fileSlug, ...data }
   await processDataItemAssets(item, filepath, siteRoot, recordsRoot, basePath)
   return deliverRecord(item, config, where)
@@ -499,25 +499,34 @@ async function processJsonItem(dir, filename, siteRoot, recordsRoot, basePath, c
  * @param {string} dir - Collection directory path
  * @param {string} filename - BibTeX filename (.bib)
  * @param {string} siteRoot - Site root, for messages
- * @param {boolean} [includeDrafts] - keep `draft: true` records (a preview)
+ * @param {{ includeDrafts?: boolean, drafts?: Set<string> }} [config] - this run's (`withheld`)
  * @returns {Promise<Array<Object>>} Array of CSL-JSON items, each with `$name`
  */
-async function processBibtexItem(dir, filename, siteRoot, includeDrafts = false) {
+async function processBibtexItem(dir, filename, siteRoot, config = {}) {
   const filepath = join(dir, filename)
   const where = relative(siteRoot, filepath)
   const raw = await readFile(filepath, 'utf-8')
   const entries = parseBibtex(raw)
   return entries
-    .filter(entry => entry && entry.id && !withheld(entry, `${where} @${entry.id}`, includeDrafts))
+    .filter(entry => entry && entry.id && !withheld(entry, `${where} @${entry.id}`, config))
     .map(entry => ({ ...entry, $name: String(entry.id) }))
 }
 
 /**
  * Is this record left out of this run? A draft is, unless the run previews drafts.
  * `isDraftRecord` also refuses the retired `published: false` — on every run.
+ *
+ * Each draft is noted in `config.drafts` when the caller passes a Set, kept or not, so a dev
+ * server can say what it leaves out (`processQueries`' `drafts`, `./dev-hidden.js`).
+ *
+ * @param {Object} data - the record's data
+ * @param {string} where - the record's file, for messages
+ * @param {{ includeDrafts?: boolean, drafts?: Set<string> }} config - this run's
  */
-function withheld(data, where, includeDrafts) {
-  return isDraftRecord(data, where) && !includeDrafts
+function withheld(data, where, config) {
+  if (!isDraftRecord(data, where)) return false
+  config?.drafts?.add(where)
+  return !config?.includeDrafts
 }
 
 /**
@@ -541,7 +550,7 @@ async function processContentItem(dir, filename, config, siteRoot, basePath, rec
   refuseNotOneRecord(frontmatter, relative(siteRoot, filepath), slug)
 
   // A draft is left out — before its assets are copied, so nothing of it ships.
-  if (withheld(frontmatter, relative(siteRoot, filepath), config.includeDrafts)) {
+  if (withheld(frontmatter, relative(siteRoot, filepath), config)) {
     return null
   }
 
@@ -879,7 +888,7 @@ function readPooledRecords(pooled, config, siteDir, recordsRoot, basePath) {
       const dir = dirname(e.absPath)
       const file = `${e.slug}${e.ext}`
       if (e.ext === '.bib') {
-        return processBibtexItem(dir, file, siteDir, config.includeDrafts)
+        return processBibtexItem(dir, file, siteDir, config)
       }
       if (e.ext === '.json') {
         return processJsonItem(dir, file, siteDir, recordsRoot, basePath, config)
@@ -920,7 +929,7 @@ async function processFileRecord(e, config, siteDir, recordsRoot, basePath) {
  * its file carries. One that names no record of its schema is delivered as written, with
  * a warning; `uniweb validate` reports it too.
  */
-function referenceHydrator({ poolBySchema, dataSchemas, siteDir, recordsRoot, basePath, includeDrafts, unsendable = null }) {
+function referenceHydrator({ poolBySchema, dataSchemas, siteDir, recordsRoot, basePath, includeDrafts, drafts = null, unsendable = null }) {
   const targets = new Map() // schema ref → Map(name or own id → the delivered reference)
   const warned = new Set()
 
@@ -929,7 +938,7 @@ function referenceHydrator({ poolBySchema, dataSchemas, siteDir, recordsRoot, ba
     const pooled = poolBySchema.get(ref) || []
     const byName = new Map()
     if (!schema || pooled.length === 0) return byName
-    const config = { schema: ref, dataSchema: schema, includeDrafts, excerpt: { maxLength: 160 }, references: null, unsendable }
+    const config = { schema: ref, dataSchema: schema, includeDrafts, drafts, excerpt: { maxLength: 160 }, references: null, unsendable }
     const keys = briefKeysOf(schema)
     for (const result of await readPooledRecords(pooled, config, siteDir, recordsRoot, basePath)) {
       for (const record of [result].flat()) {
@@ -1211,7 +1220,8 @@ function briefBuilder(schema) {
  * // { articles: [...] }
  */
 export async function processQueries(siteDir, queriesConfigIn, recordsDir, basePath = '/', options = {}) {
-  const { locale = null, includeDrafts = false, noteUnsendable: noting = true } = options
+  // `drafts`: a Set this run adds each draft record's file to, kept or left out (`withheld`).
+  const { locale = null, includeDrafts = false, drafts = null, noteUnsendable: noting = true } = options
   // ⭐ A SITE WITH NO QUERIES STILL HAS ITS RECORDS CHECKED. Every file in the records directory is
   // a record a push sends, read by a query or not, so a folder whose data schema resolves to nothing
   // stops this as it stops the push (`refuseRecordsWithoutSchema`), and nothing is compiled. ⛔ Until
@@ -1288,7 +1298,7 @@ export async function processQueries(siteDir, queriesConfigIn, recordsDir, baseP
   }
   // What a push cannot carry, by file, said once when every query has compiled (`noteUnsendable`).
   const unsendable = noting ? new Map() : null
-  const references = referenceHydrator({ poolBySchema, dataSchemas, siteDir, recordsRoot, basePath, includeDrafts, unsendable })
+  const references = referenceHydrator({ poolBySchema, dataSchemas, siteDir, recordsRoot, basePath, includeDrafts, drafts, unsendable })
 
   const results = {}
 
@@ -1305,6 +1315,7 @@ export async function processQueries(siteDir, queriesConfigIn, recordsDir, baseP
     parsed.placements = folder.placements
     parsed.folderRank = folderRank
     parsed.includeDrafts = includeDrafts
+    parsed.drafts = drafts
     parsed.dataSchema = (parsed.schema && dataSchemas[parsed.schema]) || null
     parsed.references = references
     parsed.unsendable = unsendable

@@ -54,10 +54,23 @@ describe('a draft is left out of what the site delivers', () => {
     expect(await slugs()).toEqual(['a'])
   })
 
-  it('a preview keeps it — `pnpm dev` and `uniweb validate` compile with drafts', async () => {
+  it('a preview keeps it — `uniweb dev --hidden` and `uniweb validate` compile with drafts', async () => {
     w('records/post/live.md', '---\ntitle: Live\n---\n')
     w('records/post/soon.md', '---\ntitle: Soon\ndraft: true\n---\n')
     expect(await slugs({ includeDrafts: true })).toEqual(['live', 'soon'])
+  })
+
+  it("⭐ each draft is noted, kept or left out, for the dev server's line about them (2026-11-28)", async () => {
+    // A site whose records are all drafts, as seed data for development is, showed an empty list in
+    // `uniweb dev` with nothing said about why: the line counted hidden sections and pages only.
+    w('records/post/live.md', '---\ntitle: Live\n---\n')
+    w('records/post/soon.md', '---\ntitle: Soon\ndraft: true\n---\n')
+    w('records/post/later.yml', 'title: Later\ndraft: true\n')
+    for (const includeDrafts of [false, true]) {
+      const drafts = new Set()
+      await compile({ includeDrafts, drafts })
+      expect([...drafts].sort()).toEqual(['records/post/later.yml', 'records/post/soon.md'])
+    }
   })
 })
 

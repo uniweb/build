@@ -309,6 +309,20 @@ describe('the dev server: what is hidden, left out or shown marked (`uniweb dev 
     expect(hiddenNote({ count: { pages: 0, sections: 0 } }, false)).toBeNull()
   })
 
+  it("⭐ names the draft records it leaves out, also where nothing else is hidden (2026-11-28)", () => {
+    const none = { count: { pages: 0, sections: 0 } }
+    expect(hiddenNote(none, false, 37)).toBe(
+      '[site-content] Leaving out 37 draft records, as a published site does. To see them: uniweb dev --hidden'
+    )
+    expect(hiddenNote({ count: { pages: 1, sections: 2 } }, false, 1)).toBe(
+      '[site-content] Leaving out 2 hidden sections, 1 hidden page and 1 draft record, as a published site does. To see them: uniweb dev --hidden'
+    )
+    expect(hiddenNote(none, true, 37)).toBe('[site-content] Showing 37 draft records (uniweb dev --hidden)')
+    expect(hiddenNote({ count: { pages: 1, sections: 0 } }, true, 2)).toBe(
+      '[site-content] Showing 1 hidden page, marked as hidden, and 2 draft records (uniweb dev --hidden)'
+    )
+  })
+
   it('marks from the page\'s head, with what it read escaped so no route ends its script', () => {
     const html = hiddenMarks({ pages: ['/a</script>'], sections: { '/': ['section-x'] } })
     expect(html).toContain('<style id="uw-dev-hidden">')

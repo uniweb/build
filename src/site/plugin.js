@@ -482,6 +482,7 @@ export function siteContentPlugin(options = {}) {
   // `uniweb dev --hidden`: this dev server shows what is hidden, marked (`./dev-hidden.js`).
   let showHidden = false
   let devHidden = null // what is hidden in the site, when this dev server last collected it
+  let devDrafts = 0 // the site's draft records, when this dev server last compiled its queries
   let watcher = null
   let server = null
   let localeTranslations = {} // Cache: { locale: translations }
@@ -553,13 +554,17 @@ export function siteContentPlugin(options = {}) {
     // A site with no queries still has its records checked: `processQueries` stops on a folder
     // whose data schema resolves to nothing, as a push does, and compiles nothing.
     if (queries) console.log('[site-content] Materializing queries...')
+    const drafts = new Set()
     const byQuery = await processQueries(resolvedSitePath, queries || {}, resolvedRecordsDir, basePath, {
       locale: resolveDefaultLocale(config ?? {}) ?? null,
       // ⭐ A draft record is left out here, as a hidden section is, unless this dev server was
       // started to show what is hidden (`uniweb dev --hidden`, `./dev-hidden.js`). ⛔ Until
       // 2026-11-28 `pnpm dev` always kept drafts. A production build leaves them out.
       includeDrafts: showHidden,
+      // each draft, kept or left out, for the line that says so (`hiddenNote`)
+      drafts,
     })
+    devDrafts = drafts.size
     await writeQueryFiles(resolvedSitePath, byQuery, queries)
   }
 
@@ -781,7 +786,7 @@ export function siteContentPlugin(options = {}) {
         // warning while you author and a broken deploy once you ship.
         siteContent = devMedia(locate(withDevServices(shownInDev(await collectForBundle(resolvedSitePath, { foundationPath, dropUnpublished: isProduction, base: basePath, strict: isProduction })))))
         if (!isProduction && devHidden) {
-          const note = hiddenNote(devHidden, showHidden)
+          const note = hiddenNote(devHidden, showHidden, devDrafts)
           if (note) console.log(note)
         }
         dataModelPromise = null
