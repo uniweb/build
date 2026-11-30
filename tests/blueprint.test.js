@@ -4,8 +4,9 @@
  * ⭐ What is pinned here:
  *
  *   - its shape is checked early and offline, each refusal naming the key, and nothing past the
- *     shape is refused: a public query's `where`, `sort` and `limit` are the backend's to judge,
- *     and a type none of the site's foundations declares is a warning;
+ *     shape is refused: a public query's `where`, `sort` and `limit`, and what a hook's `settings`
+ *     hold, are the backend's to judge, and a type none of the site's foundations declares is a
+ *     warning;
  *   - a push sends it as the `backend` row's `config.blueprint`, each `@/x` in full, on or off;
  *   - a pull writes it back with `@/x`, never into `site.yml`, and a pull of what was pushed
  *     changes no file; a row with no blueprint leaves the file alone, and says so;
@@ -745,5 +746,97 @@ describe('integrations — a mapping that fits its channel', () => {
     w('fdn/mappings/stock-arrivals.yml', MAPPING('in', 'list'))
     await expect(emitSyncPackages(SITE, { backend: BACKEND })).resolves.toBeTruthy()
     await expect(collectSiteContent(SITE)).resolves.toBeTruthy()
+  })
+})
+
+// ⭐ Two keys a backend added to a line, taken here as a backend takes them: `settings` on a hook's
+// line, how its sender signs, and `requires_role` on a line a person runs. What a hook's settings
+// hold is the backend's to judge at the push, so nothing in them is refused here.
+describe("integrations — a hook's settings, and the role a run needs", () => {
+  const SHOPIFY = { signature: 'hmac_sha256', signature_header: 'X-Shopify-Hmac-Sha256', id_header: 'X-Shopify-Webhook-Id' }
+  const FILE = {
+    integrations: {
+      'shop-products': { label: 'Products from Shopify', mapping: '@/shopify-product', channel: 'hook', trigger: 'on_event', settings: SHOPIFY },
+      'stock-import': { mapping: '@/stock-in', channel: 'file', trigger: 'manual', requires_role: 'content_editor' },
+      'lead-by-hand': { mapping: '@/lead-out', channel: 'email', trigger: 'manual', requires_role: 'unit_admin' },
+      'post-by-hand': { mapping: '@/lead-out', channel: 'http', trigger: 'manual', requires_role: 'user' },
+    },
+  }
+  const pushed = async () => siteProjectToDocument(SITE, { backend: BACKEND })
+  const pull = async (document) =>
+    siteContentDocumentToProject({ document, siteRoot: SITE, backend: BACKEND, scope: await siteSelfScope(SITE) })
+
+  it('the examples are taken', () => {
+    expect(blueprintProblems(FILE)).toEqual([])
+  })
+
+  it('refuses settings off a hook or not a map, and a role on a line that runs by itself or that is no role', () => {
+    const found = blueprintProblems({
+      integrations: {
+        a: { mapping: '@/x', channel: 'feed', trigger: 'on_fetch', settings: SHOPIFY },
+        b: { mapping: '@/x', channel: 'hook', trigger: 'on_event', settings: 'hmac_sha256' },
+        c: { mapping: '@/x', channel: 'hook', trigger: 'on_event', settings: ['hmac_sha256'] },
+        d: { mapping: '@/x', channel: 'http', trigger: 'on_create', requires_role: 'content_editor' },
+        e: { mapping: '@/x', channel: 'hook', trigger: 'on_event', requires_role: 'content_editor' },
+        f: { mapping: '@/x', channel: 'feed', trigger: 'on_fetch', requires_role: 'user' },
+        g: { mapping: '@/x', channel: 'file', trigger: 'manual', requires_role: 'editor' },
+        h: { mapping: '@/x', channel: 'email', trigger: 'manual', requires_role: true },
+      },
+    })
+    expect(found).toEqual([
+      expect.stringMatching(/^`integrations\.a\.settings` says how a hook's sender signs, so only a `hook` integration takes it — not a `feed` one\.$/),
+      expect.stringMatching(/^`integrations\.b\.settings` is a map — `settings: \{ signature: hmac_sha256, .* — not the text `hmac_sha256`\.$/),
+      expect.stringMatching(/^`integrations\.c\.settings` is a map — .* — not a list\.$/),
+      expect.stringMatching(/^`integrations\.d\.requires_role` names who may run the integration, so only one a person runs takes it — .* and a `http` one on `on_create` runs by itself\.$/),
+      expect.stringMatching(/^`integrations\.e\.requires_role` names who may run the integration, .* a `hook` one on `on_event` runs by itself\.$/),
+      expect.stringMatching(/^`integrations\.f\.requires_role` names who may run the integration, .* a `feed` one on `on_fetch` runs by itself\.$/),
+      expect.stringMatching(/^`integrations\.g\.requires_role` is one of `system_admin`, `unit_admin`, `content_editor`, `content_reader` and `user` — not the text `editor`\.$/),
+      expect.stringMatching(/^`integrations\.h\.requires_role` is one of .* — not `true`\.$/),
+    ])
+  })
+
+  it("⭐ leaves what a hook's settings hold to the backend: a way of signing unknown here is taken", () => {
+    // A newer backend may read a scheme or a setting this CLI never heard of, and refusing one here
+    // would stop the whole push. The backend refuses, at the push, what its hook's check doesn't read.
+    const line = { mapping: '@/x', channel: 'hook', trigger: 'on_event', settings: { signature: 'ed25519', tolerance: 300 } }
+    expect(blueprintProblems({ integrations: { a: line } })).toEqual([])
+  })
+
+  it('both travel as written, and come back as the file wrote them', () => {
+    const wire = blueprintForWire(FILE, '@acme')
+    expect(wire.integrations['shop-products'].settings).toEqual(SHOPIFY)
+    expect(wire.integrations['stock-import'].requires_role).toBe('content_editor')
+    expect(blueprintFromWire(wire, { scope: '@acme' })).toEqual(FILE)
+    expect(sameBlueprint(blueprintForWire(FILE, '@acme'), wire)).toBe(true)
+  })
+
+  it('⭐ a push sends both, and a pull of what was pushed changes no file', async () => {
+    const text = [
+      'integrations:',
+      '  shop-products:',
+      "    mapping: '@/shopify-product'",
+      '    channel: hook',
+      '    trigger: on_event',
+      '    settings: { signature: hmac_sha256, signature_header: X-Shopify-Hmac-Sha256, id_header: X-Shopify-Webhook-Id }   # as Shopify signs',
+      "  stock-import: { mapping: '@/stock-in', channel: file, trigger: manual, requires_role: content_editor }",
+      '',
+    ].join('\n')
+    makeSite({ blueprint: text })
+    const document = await pushed()
+    expect(backendRow(document).config.blueprint.integrations).toEqual({
+      'shop-products': { mapping: '@acme/shopify-product', channel: 'hook', trigger: 'on_event', settings: SHOPIFY },
+      'stock-import': { mapping: '@acme/stock-in', channel: 'file', trigger: 'manual', requires_role: 'content_editor' },
+    })
+    expect((await pull(document)).config.blueprint).toEqual({ file: 'unchanged' })
+    expect(read('site/blueprint.yml')).toBe(text)
+  })
+
+  it("a pull writes the settings a backend holds into the file, and the next push sends them", async () => {
+    makeSite({ blueprint: "integrations:\n  shop-products: { mapping: '@/shopify-product', channel: hook, trigger: on_event }\n" })
+    const document = await pushed()
+    backendRow(document).config.blueprint.integrations['shop-products'].settings = SHOPIFY
+    expect((await pull(document)).config.blueprint).toEqual({ file: 'updated' })
+    expect(yaml.load(read('site/blueprint.yml')).integrations['shop-products'].settings).toEqual(SHOPIFY)
+    expect(backendRow(await pushed()).config.blueprint.integrations['shop-products'].settings).toEqual(SHOPIFY)
   })
 })

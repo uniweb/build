@@ -44,11 +44,34 @@ const JOIN_KINDS = Object.freeze(['holds'])
 
 /**
  * An integration line, as a backend takes it. Refused here exactly as a backend refuses it, and no
- * more, as far as the line goes: a line this takes, a backend takes. Whether its mapping fits its
- * channel needs the foundation's mappings, which this light module doesn't read: `./blueprint.js`
- * judges it (`mappingMisfits`), and a push and a build refuse a misfit there [Diego, 2026-11-28].
+ * more, as far as the line goes: a line this takes, a backend takes, except for what a hook's
+ * `settings` hold (below). Whether its mapping fits its channel needs the foundation's mappings,
+ * which this light module doesn't read: `./blueprint.js` judges it (`mappingMisfits`), and a push
+ * and a build refuse a misfit there [Diego, 2026-11-28].
  */
-const INTEGRATION_KEYS = Object.freeze(['label', 'mapping', 'channel', 'trigger', 'filter', 'enabled', 'reply', 'reply_about', 'vendor'])
+const INTEGRATION_KEYS = Object.freeze([
+  'label', 'mapping', 'channel', 'trigger', 'filter', 'settings', 'enabled', 'reply', 'reply_about', 'requires_role', 'vendor',
+])
+/**
+ * `settings:`: how a hook's sender signs its events, which the solution's developer knows and every
+ * backend of the solution shares — `{ signature: hmac_sha256, signature_header: X-Shopify-Hmac-Sha256,
+ * id_header: X-Shopify-Webhook-Id }`. Only on a hook's line, and a map.
+ *
+ * ⚖️ WHAT IT HOLDS IS THE HOOK'S OWN TO JUDGE, as a filter's `where` is the backend's: a backend
+ * refuses, at the push, a setting the hook's check doesn't read or refuses, naming it. Not judged
+ * here, because the ways a sender signs grow with the systems a hook hears from, and a project's
+ * pinned CLI that knew only today's ways would stop the whole push over a setting a newer backend
+ * reads.
+ */
+const SIGNED = 'hook'
+/**
+ * `requires_role:`: the role a person needs to run the integration — only on one a person runs, a
+ * `file` line or an `email` or `http` line whose trigger is `manual`. One that runs by itself has
+ * nobody to ask. The roles are the backend's.
+ */
+const ROLES = Object.freeze(['system_admin', 'unit_admin', 'content_editor', 'content_reader', 'user'])
+/** The channels whose lines a person sends by hand, with trigger `manual`. */
+const MESSAGES = Object.freeze(['email', 'http'])
 /**
  * `vendor:`: a compute function the platform runs in place of an address, `'@/courses#grade'` — a
  * compute file the site's foundations carry, named as a mapping is, then `#` and the function it
@@ -410,6 +433,28 @@ function integrationProblems(integrations) {
     }
     if ('filter' in line && !isMap(line.filter)) {
       found.push(`\`${at}.filter\` is a map — \`filter: { where: { status: sold } }\` — not ${described(line.filter)}.`)
+    }
+    if ('settings' in line) {
+      if (channelOk && line.channel !== SIGNED) {
+        found.push(`\`${at}.settings\` says how a hook's sender signs, so only a \`${SIGNED}\` integration takes it — not a \`${line.channel}\` one.`)
+      } else if (!isMap(line.settings)) {
+        found.push(
+          `\`${at}.settings\` is a map — \`settings: { signature: hmac_sha256, signature_header: X-Shopify-Hmac-Sha256, ` +
+            `id_header: X-Shopify-Webhook-Id }\` — not ${described(line.settings)}.`
+        )
+      }
+    }
+    if ('requires_role' in line) {
+      if (!ROLES.includes(line.requires_role)) {
+        found.push(`\`${at}.requires_role\` is one of ${listed(ROLES)} — not ${described(line.requires_role)}.`)
+      }
+      const byHand = line.channel === 'file' || (MESSAGES.includes(line.channel) && line.trigger === 'manual')
+      if (channelOk && triggerOk && !byHand) {
+        found.push(
+          `\`${at}.requires_role\` names who may run the integration, so only one a person runs takes it — a \`file\` one, ` +
+            `or an \`email\` or \`http\` one with trigger \`manual\` — and a \`${line.channel}\` one on \`${line.trigger}\` runs by itself.`
+        )
+      }
     }
     if ('enabled' in line) {
       if (channelOk && line.channel === KEYED) {

@@ -40,6 +40,9 @@
  *   - a type none of the site's foundations declares: a warning here (`blueprintWarnings`), never a
  *     refusal, since a backend started from the site leaves that line out and says so.
  *
+ * And what a hook's `settings` hold, how its sender signs, is the backend's to judge at the push, by
+ * the hook's own check: here only that it is a map, on a hook's line (`./blueprint-file.js`).
+ *
  * ⭐ NOTHING OF IT REACHES A PAGE. A static build checks it and writes it nowhere: no page reads how
  * a backend began.
  *
