@@ -2,14 +2,15 @@
  * `blueprint.yml` read and checked — the file half of a site's backend blueprint (`./blueprint.js`
  * has the rest: the wire, the pull, and what a backend would leave out).
  *
- * ⭐ ITS OWN MODULE, AND A LIGHT ONE, so a reader of the file alone loads neither the push nor the
- * pull: YAML and the shape, nothing more. Exported as `@uniweb/build/blueprint`, made for the mock
- * `@uniweb/api` shipped, its one importer:
+ * ⭐ ITS OWN MODULE, AND A LIGHT ONE: YAML and the shape, nothing more, so a reader of the file
+ * alone loads neither the push nor the pull.
  *
  * ```js
- * import { readBlueprint } from '@uniweb/build/blueprint'
  * const blueprint = readBlueprint(siteRoot)   // a map, {} for an empty file, or null
  * ```
+ *
+ * ⛔ *Until 2026-11-30 it was also exported, as `@uniweb/build/blueprint`, for the mock
+ * `@uniweb/api` shipped, its one importer. The subpath was retired with the mock.*
  *
  * @module
  */
