@@ -152,9 +152,9 @@ describe('a site that bundles its foundation', () => {
     expect(await plugin.config({ plugins }, { command: 'serve', mode: 'development' })).toEqual({ define: { __FOUNDATION_SCOPE__: '"@acme"' } })
   })
 
-  it('CONTROL — a `$devBackend` module keeps the working copy’s null', async () => {
+  it('CONTROL — a site that names no engine keeps the working copy’s null', async () => {
     site()
-    writeFileSync('site.yml', 'name: Test\nfoundation: src\n$devBackend: ./mock/api.js\n')
+    writeFileSync('site.yml', 'name: Test\nfoundation: src\n')
     const { defineSiteConfig } = await import('../src/site/config.js')
     const plugins = (await defineSiteConfig()).plugins
     expect(await scopePlugin({ plugins }).config({ plugins }, { command: 'serve', mode: 'development' })).toEqual({ define: { __FOUNDATION_SCOPE__: 'null' } })

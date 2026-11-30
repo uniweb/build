@@ -418,8 +418,8 @@ export function siteContentPlugin(options = {}) {
   }
 
   let siteContent = null
-  // Where `uniweb dev` answers the site's services itself — `backend` with `$devBackend`'s
-  // handler, `submit` when the site asks its host for one. Set in `configureServer`, so
+  // Where `uniweb dev` answers the site's services itself — `backend` forwarded to the engine
+  // `$devBackend` names, `submit` when the site asks its host for one. Set in `configureServer`, so
   // never in a build.
   let devApiAddress = null
   let devSubmitAddress = null
@@ -831,16 +831,17 @@ export function siteContentPlugin(options = {}) {
       server = devServer
 
       // A site's own backend, answered locally in development. `site.yml::$devBackend`
-      // names a module that default-exports a fetch handler; the dev server mounts it
-      // at an address of its own and names that address in the payload it serves
-      // (`withDevServices`), so the site's `backend` service resolves to it.
+      // names the engine on this machine that answers it; the dev server forwards to it
+      // from an address of its own and names that address in the payload it serves
+      // (`withDevServices`), so the site's `backend` service resolves to it. A module,
+      // the form retired with `@uniweb/api`'s mock, is refused here, in the log.
       // ⚠️ Synchronous on purpose — see mountDevApi. An await here and the
       // middleware lands after Vite's SPA fallback, which answers the API with
       // index.html and says nothing about why.
       //
       // ⭐ `uniweb dev --published` answers every service the published site has with that
-      // site's own, forwarded (`../dev/published-mount.js`), so neither the mock nor the
-      // local form handler is mounted: the page talks to what visitors of the published site
+      // site's own, forwarded (`../dev/published-mount.js`), so neither `$devBackend`'s engine
+      // nor the local form handler is mounted: the page talks to what visitors of the published site
       // talk to. A handed value that says nothing usable stops the server here.
       const published = readPublished()
       if (published) {

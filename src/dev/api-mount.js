@@ -1,29 +1,28 @@
 import { readFileSync } from 'node:fs'
-import { resolve, join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { join } from 'node:path'
 import yaml from 'js-yaml'
 import { YAML_OPTIONS } from '../utils/yaml-schema.js'
 import { forwardRequest, problem } from './forward.js'
 
 /**
- * Where `uniweb dev` answers the site's `backend` service when `$devBackend` names a handler.
- * The dev server is the host here, so the address is its own.
+ * Where `uniweb dev` answers the site's `backend` service when `$devBackend` names an engine,
+ * forwarding each request to it. The dev server is the host here, so the address is its own.
  */
 export const DEV_API_ADDRESS = '/_api'
 
 /**
- * Mount a site's own request handler in the dev server.
+ * Forward a site's `backend` service to the engine that answers it on this machine.
  *
- * A site that talks to a backend needs one running to be developed against, and
- * making that a live deployment is slow, costs money, and puts a shared database
- * behind a developer's experiments. So a site may name a **local handler**, and in
- * `uniweb dev` the dev server answers the site's `backend` service with it:
+ * A site that talks to a backend needs one running to be developed against, and making that
+ * a live deployment is slow, costs money, and puts a shared database behind a developer's
+ * experiments. So a site names an **engine on this machine**, and in `uniweb dev` the dev
+ * server forwards the site's `backend` service to it:
  *
  * ```yaml
  * # site.yml
  * services:
- *   backend: true              # ask your host for it (in production)
- * $devBackend: ./mock/api.js   # what answers it in `uniweb dev`, at /_api
+ *   backend: true                          # ask your host for it (in production)
+ * $devBackend: http://localhost:1234/api   # in `uniweb dev`, forward /_api/* here
  * ```
  *
  * ⭐ THE DEV SERVER SUPPLIES THE ADDRESS [Diego, 2026-10-06]. In `uniweb dev` it is
@@ -36,40 +35,24 @@ export const DEV_API_ADDRESS = '/_api'
  * key `$devApi`; both are refused by those names now — `services.api` by
  * `refuseUnreadableServices`, `$devApi` by `refuseRetiredServiceKeys`.*
  *
- * ```js
- * // mock/api.js — default-export a fetch handler
- * export default (request) => new Response('{}', { headers: { 'content-type': 'application/json' } })
- * ```
+ * Each request under `/_api` goes to the address, `/_api/<rest>` → `<address>/<rest>`
+ * (`./forward.js`): the page stays same-origin, so the engine needs no CORS, and a cookie it
+ * sets is kept first-party on the dev server's origin. The developer writes the whole
+ * address, and nothing here composes a route onto it. The request carries the address's
+ * origin as its `Origin`, the origin a site's backend is reached from in production, where
+ * it answers on the site's own. `uniweb engine setup` sets an engine up and writes its
+ * address here.
  *
- * ## ⭐ The framework mounts; the site supplies
- *
- * This knows nothing about what it is mounting — not the routes, not the shapes,
- * not which backend is being imitated. It takes a `Request` handler and puts it on
- * a path. ⛔ **That is deliberate and load-bearing:** the moment the framework
- * knows what a "mock backend" is, it has a favourite one, and a site talking to
- * something else is a second-class citizen in its own dev server. A handler is the
- * whole contract, and anything that can produce one — a hand-written stub, a
- * recorded fixture, someone's real service in a function — mounts the same way.
- *
- * ## Or an address: a backend running on this machine
- *
- * ```yaml
- * $devBackend: http://localhost:1234/api   # forward /_api/* here
- * ```
- *
- * An `http:` or `https:` address instead of a module, and the dev server forwards each
- * request under `/_api` to it, `/_api/<rest>` → `<address>/<rest>` (`./forward.js`): the page
- * stays same-origin, so the backend needs no CORS, and a cookie it sets is kept first-party
- * on the dev server's origin. The developer writes the whole address, and nothing here
- * composes a route onto it. The request carries the address's origin as its `Origin`, the
- * origin a site's backend is reached from in production, where it answers on the site's own.
- *
- * A backend there holds the foundation's types as `register` stored them, `@<scope>/x`, so the
+ * An engine holds the foundation's types as `register` stored them, `@<scope>/x`, so the
  * working copy is stamped with its scope, as a build is (`foundation/scope-define.js`, through
- * `DEV_BACKEND_ADDRESS_MARKER`), and sends full names. A module keeps `@/x`, which is how a
- * local mock holds them.
+ * `DEV_BACKEND_ADDRESS_MARKER`), and sends full names.
  *
- * ## And a backend's records, beside it
+ * ⛔ *Until 2026-11-30 `$devBackend` could also name a module that default-exported a fetch
+ * handler, which the dev server mounted in place of a backend. It was made for the mock
+ * `@uniweb/api` shipped, and left with it: a site's backend in development is an engine, and
+ * a module is refused, naming what to write instead (`devBackendAddress`).*
+ *
+ * ## And an engine's records, beside it
  *
  * ```yaml
  * $devBackend:
@@ -77,9 +60,10 @@ export const DEV_API_ADDRESS = '/_api'
  *   records: http://localhost:1234/records/{locale}   # its public records
  * ```
  *
- * The map form names each service the backend answers, a whole address each. With `records`, the
- * dev server is the site's host: it answers the site's records itself, merging its record files
- * with the backend's public records (`./records-mount.js`). The string form is `backend` alone.
+ * The map form names each service the engine answers, a whole address each. With `records`,
+ * the dev server is the site's host: it answers the site's records itself, merging its record
+ * files with the engine's public records (`./records-mount.js`). The string form is `backend`
+ * alone.
  *
  * ## ⛔ Development only, and it cannot leak
  *
@@ -87,10 +71,10 @@ export const DEV_API_ADDRESS = '/_api'
  * `info` key carries it, and only the dev server's payload names its address. What
  * answers the site's `backend` service locally is a fact about one machine.
  *
- * ⚠️ **Same-origin on purpose.** Mounting inside the dev server means cookies and
+ * ⚠️ **Same-origin on purpose.** Forwarding inside the dev server means cookies and
  * `credentials: 'same-origin'` behave as they do in production, where a site's app
- * backend answers on the site's own origin. A handler on another port would work
- * too, and would exercise CORS and third-party-cookie rules that production does
+ * backend answers on the site's own origin. Calling the engine's port directly would
+ * work too, and would exercise CORS and third-party-cookie rules that production does
  * not have — so a problem found that way might not be a real one.
  *
  * ## ⛔ Registered SYNCHRONOUSLY, and that is not a style choice
@@ -100,13 +84,13 @@ export const DEV_API_ADDRESS = '/_api'
  * middleware lands after the SPA fallback, which answers every path with
  * `index.html`: the API returns a 200 of HTML, the client fails to parse it, and
  * nothing in the log says why. So the config is read with `readFileSync` and the
- * middleware goes on the stack immediately; only the module load is deferred, and
- * the middleware awaits it on the first request.
+ * middleware goes on the stack immediately.
  *
  * @param {import('vite').ViteDevServer} server
  * @param {object} options
  * @param {string} options.root - the site directory
- * @returns {string|null} the address the handler answers on, or null when none was mounted
+ * @returns {string|null} the address the service answers on, or null when the site names no engine
+ * @throws {Error} for a `$devBackend` that names a module, or an address that is not http(s)
  */
 export function mountDevApi(server, { root }) {
   // ⛔ Read from the RAW site.yml, never from the collected `config`. `$`-prefixed
@@ -122,117 +106,7 @@ export function mountDevApi(server, { root }) {
 
   const spec = devBackendParts(site.$devBackend).backend
   if (!spec) return null
-  const mount = DEV_API_ADDRESS
   const address = devBackendAddress(spec)
-  if (address) return mountDevAddress(server, address)
-
-  // Loaded once, lazily, and awaited by the middleware. ⚠️ Loud and specific on
-  // failure: a dev API that silently fails to load looks exactly like a backend
-  // refusing every request, and a developer debugs their own client for an hour
-  // before finding a typo in a path.
-  let loading = null
-  const getHandler = () => {
-    if (!loading) {
-      loading = server
-        .ssrLoadModule(pathToFileURL(resolve(root, spec)).href)
-        .then((loaded) => {
-          const handler = loaded?.default ?? loaded?.fetch
-          if (typeof handler !== 'function') {
-            throw new Error(`'${spec}' must default-export a function (request) => Response`)
-          }
-          return handler
-        })
-        .catch((err) => {
-          console.error(`[dev-api] could not load '${spec}': ${err.message}`)
-          throw err
-        })
-    }
-    return loading
-  }
-
-  const prefix = mount.endsWith('/') ? mount.slice(0, -1) : mount
-
-  server.middlewares.use(async (req, res, next) => {
-    if (!req.url || (req.url !== prefix && !req.url.startsWith(`${prefix}/`))) return next()
-
-    // The handler sees the path WITHOUT the mount point: where a site chooses to
-    // expose its backend is the site's business, and a handler written against one
-    // deployment's prefix would not survive another's.
-    const inner = req.url.slice(prefix.length) || '/'
-    const origin = `http://${req.headers.host || 'localhost'}`
-    const init = { method: req.method, headers: req.headers }
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      const chunks = []
-      for await (const chunk of req) chunks.push(chunk)
-      if (chunks.length) init.body = Buffer.concat(chunks)
-    }
-
-    try {
-      const handler = await getHandler()
-      const response = await handler(new Request(new URL(inner, origin), init))
-      res.statusCode = response.status
-      response.headers.forEach((value, key) => res.setHeader(key, value))
-      // Bytes, never text: a handler may answer an image or a file, and reading it as
-      // text decodes it as UTF-8, turning every byte above 127 into U+FFFD.
-      const bytes = Buffer.from(await response.arrayBuffer())
-      res.end(bytes.length ? bytes : undefined)
-    } catch (err) {
-      res.statusCode = 500
-      res.setHeader('content-type', 'application/json')
-      res.end(JSON.stringify({ status: 500, title: 'DevApiFailure', detail: err?.message }))
-    }
-  })
-
-  console.log(`[dev-api] '${spec}' answering ${prefix}/*`)
-  return mount
-}
-
-/**
- * The address `$devBackend` names, or null when it names a module.
- *
- * ⛔ A value with a scheme that isn't http(s) is refused rather than loaded as a path:
- * `localhost:1234/api` parses as the scheme `localhost:`, and loaded as a module it would fail
- * with a message about a file.
- *
- * @param {unknown} spec - `site.yml::$devBackend` as written
- * @returns {string|null}
- * @throws {Error} for an address that is not http(s)
- */
-export function devBackendAddress(spec) {
-  if (typeof spec !== 'string' || !/^[a-z][a-z0-9+.-]*:/i.test(spec)) return null
-  let url = null
-  try {
-    url = new URL(spec)
-  } catch {
-    // reported below
-  }
-  if (!url || !/^https?:$/.test(url.protocol) || !url.host) {
-    throw new Error(
-      `$devBackend: '${spec}' is neither a module path nor an http(s) address. ` +
-        'Write a backend’s whole address, e.g. http://localhost:1234/api, or a module, e.g. ./mock/api.js.'
-    )
-  }
-  return url.href.replace(/\/+$/, '')
-}
-
-/**
- * Whether the site at `root` forwards its `backend` service to an address in `uniweb dev`.
- * Read from the raw `site.yml`, as `mountDevApi` reads it.
- *
- * @param {string} root - the site directory
- * @returns {boolean}
- */
-export function forwardsDevBackend(root) {
-  try {
-    const site = yaml.load(readFileSync(join(root, 'site.yml'), 'utf8'), YAML_OPTIONS) || {}
-    return Boolean(devBackendAddress(devBackendParts(site.$devBackend).backend))
-  } catch {
-    return false
-  }
-}
-
-/** `$devBackend: <address>` — forward the mount to it. Synchronous, as `mountDevApi` must be. */
-function mountDevAddress(server, address) {
   const prefix = DEV_API_ADDRESS
   const origin = new URL(address).origin
   server.middlewares.use(async (req, res, next) => {
@@ -254,6 +128,56 @@ function mountDevAddress(server, address) {
 }
 
 /**
+ * The engine's address `$devBackend` names, or null when it names none.
+ *
+ * ⛔ A module is refused, naming what to write instead: `uniweb dev` mounts none since
+ * 2026-11-30 (see `mountDevApi`). So is a value with a scheme that isn't http(s):
+ * `localhost:1234/api` parses as the scheme `localhost:`.
+ *
+ * @param {unknown} spec - `site.yml::$devBackend`'s `backend`, as written
+ * @returns {string|null}
+ * @throws {Error} for a module, or an address that is not http(s)
+ */
+export function devBackendAddress(spec) {
+  if (typeof spec !== 'string' || !spec) return null
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(spec)) {
+    throw new Error(
+      `$devBackend: '${spec}' names a module, and \`uniweb dev\` no longer mounts one. ` +
+        'Write the address of the engine that answers the site’s backend, e.g. http://localhost:8080/api: ' +
+        '`uniweb engine setup` sets one up on this machine and writes it here.'
+    )
+  }
+  let url = null
+  try {
+    url = new URL(spec)
+  } catch {
+    // reported below
+  }
+  if (!url || !/^https?:$/.test(url.protocol) || !url.host) {
+    throw new Error(
+      `$devBackend: '${spec}' is not an http(s) address. ` + 'Write an engine’s whole address, e.g. http://localhost:8080/api.'
+    )
+  }
+  return url.href.replace(/\/+$/, '')
+}
+
+/**
+ * Whether the site at `root` forwards its `backend` service to an address in `uniweb dev`.
+ * Read from the raw `site.yml`, as `mountDevApi` reads it.
+ *
+ * @param {string} root - the site directory
+ * @returns {boolean}
+ */
+export function forwardsDevBackend(root) {
+  try {
+    const site = yaml.load(readFileSync(join(root, 'site.yml'), 'utf8'), YAML_OPTIONS) || {}
+    return Boolean(devBackendAddress(devBackendParts(site.$devBackend).backend))
+  } catch {
+    return false
+  }
+}
+
+/**
  * `$devBackend` as its parts: the string form is the `backend` service alone; the map form names
  * each service, `backend` and `records`.
  *
@@ -265,7 +189,7 @@ export function devBackendParts(value) {
   if (value === undefined || value === null || value === false || value === '') return { backend: null, records: null }
   if (typeof value === 'string') return { backend: value, records: null }
   if (typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('$devBackend is a module, a backend\'s address, or a map of `backend:` and `records:` addresses.')
+    throw new Error('$devBackend is an engine\'s address, or a map of `backend:` and `records:` addresses.')
   }
   const unknown = Object.keys(value).filter((k) => k !== 'backend' && k !== 'records')
   if (unknown.length) {

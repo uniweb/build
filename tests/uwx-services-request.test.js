@@ -284,8 +284,8 @@ describe('refuseRetiredServiceKeys', () => {
     )
   })
 
-  it('says what became of `api:` — `$devBackend` supplies the address in `uniweb dev`', () => {
-    expect(() => refuseRetiredServiceKeys({ api: '/_api' })).toThrow(/`\$devBackend` now supplies it/)
+  it('says what became of `api:` — `$devBackend` names the engine in `uniweb dev`', () => {
+    expect(() => refuseRetiredServiceKeys({ api: '/_api' })).toThrow(/`\$devBackend` now names the engine that answers it/)
     expect(() => refuseRetiredServiceKeys({ api: '/_api' })).toThrow(/is `backend: true` under `services:`/)
   })
 
@@ -296,10 +296,10 @@ describe('refuseRetiredServiceKeys', () => {
   })
 
   it('⛔ `$devApi` is refused by that name, naming `$devBackend` — the key followed its service', () => {
-    expect(() => refuseRetiredServiceKeys({ name: 'S', $devApi: './mock/api.js' }, 'site.yml')).toThrow(
+    expect(() => refuseRetiredServiceKeys({ name: 'S', $devApi: 'http://localhost:8080/api' }, 'site.yml')).toThrow(
       /^\[uniweb\] site\.yml: `\$devApi:` is now `\$devBackend:` — it names what answers the site's `backend` service/
     )
-    expect(() => refuseRetiredServiceKeys({ name: 'S', $devBackend: './mock/api.js' })).not.toThrow()
+    expect(() => refuseRetiredServiceKeys({ name: 'S', $devBackend: 'http://localhost:8080/api' })).not.toThrow()
   })
 
   it('a file with none passes', () => {

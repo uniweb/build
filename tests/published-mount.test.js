@@ -247,18 +247,18 @@ describe('the dev payload under `--published`', () => {
     return { content: JSON.parse(json.replace(/\\u003c/g, '<')), server }
   }
 
-  it('⭐ carries the published host block at the dev server’s addresses, and mounts no mock', async () => {
+  it('⭐ carries the published host block at the dev server’s addresses, and forwards nothing to `$devBackend`', async () => {
     process.env[PUBLISHED_ENV] = encodePublished({
       site: 'http://acme.localhost:8080/',
       backend: 'http://localhost:8080',
       services: { backend: '/_api', records: { endpoint: '/_query/{locale}' } },
     })
-    const { content, server } = await devPayload('name: S\nservices:\n  backend: true\n$devBackend: ./mock/api.js\n')
+    const { content, server } = await devPayload('name: S\nservices:\n  backend: true\n$devBackend: http://127.0.0.1:1/api\n')
     expect(content.config.services).toEqual({
       backend: `${PUBLISHED_MOUNT}/backend/_api`,
       records: { endpoint: `${PUBLISHED_MOUNT}/records/_query/{locale}` },
     })
-    // The mock's address is not the site's: the published site's backend answers.
+    // `$devBackend`'s engine is not the site's: the published site's backend answers.
     expect(content.config.backend).toBeUndefined()
     expect((await server.call('/_api/session')).passed).toBe(true)
   })
@@ -285,7 +285,7 @@ describe('the dev payload under `--published`', () => {
   })
 
   it('control: without it, `$devBackend` answers and the payload carries no host block', async () => {
-    const { content } = await devPayload('name: S\nservices:\n  backend: true\n$devBackend: ./mock/api.js\n')
+    const { content } = await devPayload('name: S\nservices:\n  backend: true\n$devBackend: http://127.0.0.1:1/api\n')
     expect(content.config.backend).toBe('/_api')
     expect(content.config.services).toBeUndefined()
   })

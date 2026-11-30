@@ -76,8 +76,7 @@ export const RUNTIME_KEYS = Object.freeze({
  *
  * ⭐ `api` → `backend`, 2026-10-07 [Diego: "name the actual service, and not the
  * interface of the service, which is a route named /api"]. The site's own backend is
- * named for what it is; `/_api` stays the route it answers on, and `@uniweb/api` is
- * named for that interface.
+ * named for what it is; `/_api` stays the route it answers on.
  */
 export const RENAMED_SERVICES = Object.freeze({ api: 'backend' })
 
@@ -371,7 +370,7 @@ export function refuseRetiredServiceKeys(siteYml, where = 'site.yml') {
   const lines = found.map((k) => `  ${RENAMED_SERVICES[k] || k}: …`).join('\n')
   const api = found.includes('api')
     ? '\n  `api:` named the address a local mock answered on — in `uniweb dev`, `$devBackend` now ' +
-      "supplies it. Asking your host for the site's own backend is `backend: true` under `services:`."
+      "names the engine that answers it. Asking your host for the site's own backend is `backend: true` under `services:`."
     : ''
   throw new Error(
     `[uniweb] ${where}: ${found.map((k) => `\`${k}:\``).join(', ')} ` +
