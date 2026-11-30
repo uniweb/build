@@ -270,6 +270,8 @@ export function extractAllRuntimeSchemas(componentsMeta) {
  * - defaults: Param default values
  * - scroll: Scroll management mode ('self' or CSS selector)
  * - layers: Stacking order of the area wrappers (object, or false to opt out)
+ * - underHeader: false, a layout that sets its body beside its header, so no
+ *   section lies under it (core's `Block#liesUnderHeader`)
  *
  * @param {Object} fullMeta - The full meta.js default export for a layout
  * @returns {Object|null} - Lean layout runtime schema or null if empty
@@ -301,6 +303,12 @@ export function extractLayoutRuntimeSchema(fullMeta) {
 
   if (fullMeta.scroll !== undefined) {
     runtime.scroll = fullMeta.scroll
+  }
+
+  // Only `false` says anything: a section asks to lie under the header, and a layout can only say
+  // that none does on its pages, as one with a sidebar beside the body.
+  if (fullMeta.underHeader === false) {
+    runtime.underHeader = false
   }
 
   const defaults = extractParamDefaults(fullMeta.params)

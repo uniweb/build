@@ -39,6 +39,15 @@ describe('layout meta reaches the runtime', () => {
     expect(out.layers).toBe(false)
   })
 
+  it('carries underHeader: false, a layout whose body sits beside its header', () => {
+    const out = extractLayoutRuntimeSchema({ areas: ['header', 'left'], underHeader: false })
+    expect(out.underHeader).toBe(false)
+  })
+
+  it('omits underHeader that is not false: a section asks to lie under the header, a layout can only refuse', () => {
+    expect(extractLayoutRuntimeSchema({ areas: ['header'], underHeader: true })).toBeNull()
+  })
+
   it('omits both when the layout declares neither', () => {
     // Absent must stay absent, or every layout would ship keys it never wrote
     // and the runtime could not tell "unset" from "set to the default".
