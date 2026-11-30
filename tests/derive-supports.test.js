@@ -80,12 +80,12 @@ describe('deriveSupports — over real framework source', () => {
   })
 
   test('resolves a service named by a module-level const, not just an inline literal', () => {
-    // @uniweb/api calls resolveService(website, SERVICE_NAME). Without const
+    // @uniweb/sdk calls resolveService(website, SERVICE). Without const
     // resolution this is BOTH a miss and a false blindness signal, which would
     // mark every foundation using the package unknowable.
     // ⛔ And the name is `backend` since 2026-10-07 — a foundation built on the package
     // claims the service hosts offer now, never the retired `api`.
-    const { bundle, ctx } = graphOf([realModule('api/src/client.js')])
+    const { bundle, ctx } = graphOf([realModule('sdk/src/client.js')])
     const { services, blind } = deriveSupports(bundle, ctx)
     expect(services).toContain('backend')
     expect(services).not.toContain('api')
