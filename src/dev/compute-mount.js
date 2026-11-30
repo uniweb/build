@@ -18,6 +18,12 @@ export const FUNCTIONS_KEY_ENV = 'UNIWEB_FUNCTIONS_KEY'
 export const FUNCTIONS_PORT_ENV = 'UNIWEB_FUNCTIONS_PORT'
 
 /**
+ * The variable that names the address that server listens on, when IPv4 loopback is not where the
+ * backend reaches this machine: Apple's `container` reaches it only at its network's gateway.
+ */
+export const FUNCTIONS_HOST_ENV = 'UNIWEB_FUNCTIONS_HOST'
+
+/**
  * `uniweb dev`'s compute runner — what answers a backend running on the developer's machine when
  * one of its integrations calls a compute function.
  *
@@ -206,6 +212,12 @@ function refuse(res, status, error, message) {
  * address its page is opened at, and a sign-in cookie the backend sets for `localhost` would not be
  * sent there. So the runner listens on IPv4 loopback, on the port the backend was given for it, and
  * the dev server stays where it is — on whatever port it takes.
+ *
+ * ⭐ AND WHERE LOOPBACK IS NOT REACHED. A backend in Apple's `container` reaches this machine only
+ * at its network's gateway address, on a listener bound to that address, and never on loopback
+ * (measured 2026-11-30). So `host` names that address there, which the backend was given in its
+ * runner URL; the gateway answers only containers on that network, as loopback answers only this
+ * machine.
  *
  * It answers exactly what `mountDevCompute` answers, under the same `/_compute` path.
  *

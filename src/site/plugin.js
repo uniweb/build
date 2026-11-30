@@ -249,7 +249,7 @@ import { answerFromFiles } from '../dev/records-files.js'
 import { mountDevSearch } from '../dev/search-endpoint.js'
 import { readEndpoint } from '@uniweb/core/services'
 import { getSearchIndexFilename } from '@uniweb/projections/search'
-import { mountDevCompute, serveDevCompute, FUNCTIONS_KEY_ENV, FUNCTIONS_PORT_ENV } from '../dev/compute-mount.js'
+import { mountDevCompute, serveDevCompute, FUNCTIONS_HOST_ENV, FUNCTIONS_KEY_ENV, FUNCTIONS_PORT_ENV } from '../dev/compute-mount.js'
 import { mountDevSubmit } from '../dev/submit-mount.js'
 import { mountPublished } from '../dev/published-mount.js'
 import { readPublished, localServices, queriesInFull } from './published.js'
@@ -900,13 +900,15 @@ export function siteContentPlugin(options = {}) {
           }
           // ⭐ And on a server of its own, on IPv4 loopback, when `uniweb dev` names the port its
           // engine was given for it: a backend in Docker reaches this machine over IPv4 only, and
-          // the dev server may be listening on `::1` (`serveDevCompute`).
+          // the dev server may be listening on `::1` (`serveDevCompute`). Apple's `container`
+          // reaches it only at its network's gateway, which `uniweb dev` names then.
           const port = Number(process.env[FUNCTIONS_PORT_ENV])
           if (Number.isInteger(port) && port > 0) {
-            serveDevCompute({ foundationDir: foundationPath, key, port })
+            const host = process.env[FUNCTIONS_HOST_ENV] || '127.0.0.1'
+            serveDevCompute({ foundationDir: foundationPath, key, port, host })
               .then((runner) => devServer.httpServer?.once('close', () => runner.close()))
               .catch((err) =>
-                console.error(`[dev-compute] the compute runner could not listen on 127.0.0.1:${port}: ${err.message}. The engine's compute calls will fail.`)
+                console.error(`[dev-compute] the compute runner could not listen on ${host}:${port}: ${err.message}. The engine's compute calls will fail.`)
               )
           }
         }
