@@ -1108,7 +1108,7 @@ export async function discoverComponents(srcDir) {
  * Stop on a service `uniweb.supports` names by its old name (`RENAMED_SERVICES`), as
  * `site.yml::services` does. A foundation claiming `api` claims a service no host offers
  * now — and the build derives `backend` from the code itself, through kit's and
- * `@uniweb/api`'s literals, so a renamed claim could only ever disagree with it.
+ * `@uniweb/sdk`'s literals, so a renamed claim could only ever disagree with it.
  *
  * ⛔ Before the dev-rebuild bail, like `reportSupports`' warning: dev is where the
  * developer is working.

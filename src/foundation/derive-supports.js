@@ -84,12 +84,13 @@
  * schema instead (`declaredKeys`, applied in `build/src/schema.js`), which is a
  * second derivation over a different artifact.
  *
- * ⚠️ `@uniweb/api` deliberately needs no entry: it calls
- * `resolveService(website, SERVICE_NAME)` against a module-level `const`, which
+ * ⚠️ `@uniweb/sdk` deliberately needs no entry: it calls
+ * `resolveService(website, SERVICE)` against a module-level `const`, which
  * `readModuleConsts` resolves. Without that resolution `backend` would be both
  * missed *and* counted as blindness, marking every foundation that uses it
- * unknowable. ⛔ *The constant was `api` until 2026-10-07, so a foundation built
- * against an earlier `@uniweb/api` derives `api` — a service no host offers now.*
+ * unknowable. ⛔ *`@uniweb/api`, which the SDK replaced, called it the same way, and its
+ * constant was `api` until 2026-10-07, so a foundation built against an earlier
+ * `@uniweb/api` derives `api` — a service no host offers now.*
  *
  * ## Why the AST rather than a regex
  *

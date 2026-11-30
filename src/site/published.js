@@ -52,7 +52,7 @@ export function encodePublished({ site, backend, base = null, services }) {
  * @param {Record<string, string|undefined>} [env]
  * @returns {{ site: string, backend: string, base: string|null, services: object }|null}
  * @throws {Error} when the variable is set and says nothing usable: a dev server told to use a
- *   published site's services must not start on its own mock instead
+ *   published site's services must not start on its own `$devBackend` instead
  */
 export function readPublished(env = process.env) {
   const raw = env[PUBLISHED_ENV]

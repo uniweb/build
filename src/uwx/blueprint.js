@@ -68,8 +68,8 @@ import { buildSchema, readFoundationName } from '../schema.js'
 import { splitFoundationName } from '../foundation-name.js'
 import { BLUEPRINT_FILE, TYPE_KEYS, readBlueprint } from './blueprint-file.js'
 
-// The file half — read and checked — is its own light module, so `uniweb dev`'s mock can read the file
-// without the push and the pull (`./blueprint-file.js`, `@uniweb/build/blueprint`).
+// The file half — read and checked — is its own light module, so a reader of the file alone loads
+// neither the push nor the pull (`./blueprint-file.js`, `@uniweb/build/blueprint`).
 export { BLUEPRINT_FILE, BLUEPRINT_KEYS, readBlueprint, blueprintProblems, refuseUnreadableBlueprint } from './blueprint-file.js'
 
 const isMap = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)

@@ -3,8 +3,8 @@
  * into its bundle.
  *
  * A foundation names its own types `@/x` wherever it names one, and a call to
- * the site's backend is one of those places (`useRecords({ schema: '@/track' })`,
- * `@uniweb/api`). A backend holds the type under the name `register` stored it
+ * the site's backend is one of those places (`useEntities({ schema: '@/track' })`,
+ * `@uniweb/sdk`). A backend holds the type under the name `register` stored it
  * under, `@<scope>/x`, so the call must say the scope — the one in the
  * foundation's name (`foundation-name.js`), which only its build knows. The
  * bundle reads it from this constant and names the type with `qualifyRef`
@@ -16,9 +16,9 @@
  *              `register`, which builds through it: `@/x` is sent as `@acme/x`.
  *   null       the foundation as a working copy — served by `uniweb dev`, or
  *              rebuilt by it on each save — or a name with no scope yet: `@/x`
- *              is sent as written, which is how a local mock holds the
- *              foundation's own types.
- *   undefined  not a Uniweb build: `@uniweb/api` refuses `@/x` rather than guess.
+ *              is sent as written. A working copy that talks to a backend is
+ *              stamped as a build is (below), so this one reaches none.
+ *   undefined  not a Uniweb build: `@uniweb/sdk` refuses `@/x` rather than guess.
  *
  * ⭐ Real-backend testing is a job for a built foundation [Diego, 2026-10-17].
  * A dev rebuild never ships: it empties `dist/` and writes no `entry-ssr.js`,
