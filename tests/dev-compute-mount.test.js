@@ -172,6 +172,35 @@ describe('mountDevCompute', () => {
       foundation({ 'compute/grading.js': GRADER })
       expect(() => server({ key: 'not-a-key' })).toThrow(/not a functions key/)
     })
+
+    it('⭐ given a key file, reads it at each call, so the key an engine writes at a reset is taken at once', async () => {
+      foundation({ 'compute/grading.js': GRADER })
+      const keyFile = join(dir, 'functions-key')
+      writeFileSync(keyFile, `${key}\n`)
+      const s = server({ keyFile, now: () => 1_700_000_000 })
+      const body = '{"answers":["b"]}'
+      expect((await s.call(`${DEV_COMPUTE_ADDRESS}/acme/grading/1/grade`, { body, headers: sign(body) })).statusCode).toBe(200)
+
+      // The engine was reset: a new key in the same file. The old signature is refused, the new one taken.
+      const next = Buffer.from('n'.repeat(32))
+      writeFileSync(keyFile, `whsec_${next.toString('base64')}\n`)
+      expect((await s.call(`${DEV_COMPUTE_ADDRESS}/acme/grading/1/grade`, { body, headers: sign(body) })).statusCode).toBe(401)
+      expect((await s.call(`${DEV_COMPUTE_ADDRESS}/acme/grading/1/grade`, { body, headers: sign(body, { with: next }) })).statusCode).toBe(200)
+
+      // ⛔ A file that can't be read refuses the call, rather than taking it unsigned.
+      rmSync(keyFile)
+      const missing = await s.call(`${DEV_COMPUTE_ADDRESS}/acme/grading/1/grade`, { body, headers: sign(body, { with: next }) })
+      expect([missing.statusCode, missing.json.error]).toEqual([503, 'runner-unavailable'])
+    })
+
+    it('a key given as a value wins over a key file', async () => {
+      foundation({ 'compute/grading.js': GRADER })
+      const keyFile = join(dir, 'functions-key')
+      writeFileSync(keyFile, `whsec_${Buffer.from('n'.repeat(32)).toString('base64')}\n`)
+      const s = server({ key, keyFile, now: () => 1_700_000_000 })
+      const body = '{"answers":["b"]}'
+      expect((await s.call(`${DEV_COMPUTE_ADDRESS}/acme/grading/1/grade`, { body, headers: sign(body) })).statusCode).toBe(200)
+    })
   })
 })
 

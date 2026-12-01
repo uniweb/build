@@ -249,7 +249,7 @@ import { answerFromFiles } from '../dev/records-files.js'
 import { mountDevSearch } from '../dev/search-endpoint.js'
 import { readEndpoint } from '@uniweb/core/services'
 import { getSearchIndexFilename } from '@uniweb/projections/search'
-import { mountDevCompute, serveDevCompute, FUNCTIONS_HOST_ENV, FUNCTIONS_KEY_ENV, FUNCTIONS_PORT_ENV } from '../dev/compute-mount.js'
+import { mountDevCompute, serveDevCompute, FUNCTIONS_HOST_ENV, FUNCTIONS_KEY_ENV, FUNCTIONS_KEY_FILE_ENV, FUNCTIONS_PORT_ENV } from '../dev/compute-mount.js'
 import { mountDevSubmit } from '../dev/submit-mount.js'
 import { mountPublished } from '../dev/published-mount.js'
 import { readPublished, localServices, queriesInFull } from './published.js'
@@ -894,8 +894,10 @@ export function siteContentPlugin(options = {}) {
         // (`../dev/compute-mount.js`). Synchronous for the same reason as the mount above.
         if (foundationPath && forwardsDevBackend(resolvedSitePath)) {
           const key = process.env[FUNCTIONS_KEY_ENV] || null
+          // The key of an engine `uniweb engine setup` made, read at each call (`FUNCTIONS_KEY_FILE_ENV`).
+          const keyFile = process.env[FUNCTIONS_KEY_FILE_ENV] || null
           try {
-            mountDevCompute(devServer, { foundationDir: foundationPath, key })
+            mountDevCompute(devServer, { foundationDir: foundationPath, key, keyFile })
           } catch (err) {
             console.error(`[dev-compute] ${err.message}`)
           }
@@ -906,7 +908,7 @@ export function siteContentPlugin(options = {}) {
           const port = Number(process.env[FUNCTIONS_PORT_ENV])
           if (Number.isInteger(port) && port > 0) {
             const host = process.env[FUNCTIONS_HOST_ENV] || '127.0.0.1'
-            serveDevCompute({ foundationDir: foundationPath, key, port, host })
+            serveDevCompute({ foundationDir: foundationPath, key, keyFile, port, host })
               .then((runner) => devServer.httpServer?.once('close', () => runner.close()))
               .catch((err) =>
                 console.error(`[dev-compute] the compute runner could not listen on ${host}:${port}: ${err.message}. The engine's compute calls will fail.`)

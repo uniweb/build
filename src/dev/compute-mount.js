@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { runComputeFunction, LIMITS } from '../foundation/compute-run.js'
@@ -13,6 +14,14 @@ export const DEV_COMPUTE_ADDRESS = '/_compute'
 
 /** The variable that hands the runner the site's functions key, so it checks each call's signature. */
 export const FUNCTIONS_KEY_ENV = 'UNIWEB_FUNCTIONS_KEY'
+
+/**
+ * The variable that names the FILE holding that key, read at each call: how `uniweb dev` hands the
+ * runner the key of an engine `uniweb engine setup` made, which writes a new one when it is reset.
+ * Read once, the runner refused the engine's calls until `uniweb dev` restarted. A key given as a
+ * value (`FUNCTIONS_KEY_ENV`, set by the developer for an engine of their own) wins.
+ */
+export const FUNCTIONS_KEY_FILE_ENV = 'UNIWEB_FUNCTIONS_KEY_FILE'
 
 /** The variable that names the port the runner answers on, on a server of its own (`serveDevCompute`). */
 export const FUNCTIONS_PORT_ENV = 'UNIWEB_FUNCTIONS_PORT'
@@ -62,14 +71,28 @@ export const FUNCTIONS_HOST_ENV = 'UNIWEB_FUNCTIONS_HOST'
  * @param {object} options
  * @param {string} options.foundationDir - the foundation whose functions it runs
  * @param {string|null} [options.key] - the site's functions key (`whsec_…`); null takes unsigned calls
+ * @param {string|null} [options.keyFile] - a file holding that key, read at each call, when no `key`
+ *   is given; a call is refused while it can't be read as one
  * @param {() => number} [options.now] - seconds since the epoch, injected in tests
  * @param {(line: string) => void} [options.log]
  * @returns {string} the address it answers at
  */
-export function mountDevCompute(server, { foundationDir, key = null, now = () => Math.floor(Date.now() / 1000), log = console.log }) {
+export function mountDevCompute(server, { foundationDir, key = null, keyFile = null, now = () => Math.floor(Date.now() / 1000), log = console.log }) {
   const prefix = DEV_COMPUTE_ADDRESS
-  const secret = key ? keyBytes(key) : null
-  if (key && !secret) throw new Error(`${FUNCTIONS_KEY_ENV} is not a functions key: it is \`whsec_\` and a base64 secret.`)
+  const fixed = key ? keyBytes(key) : null
+  if (key && !fixed) throw new Error(`${FUNCTIONS_KEY_ENV} is not a functions key: it is \`whsec_\` and a base64 secret.`)
+  /** The key to check this call with: the one given, else the file's as it is now, else none. */
+  const secretNow = () => {
+    if (fixed || !keyFile) return { secret: fixed }
+    let text = null
+    try {
+      text = readFileSync(keyFile, 'utf8').trim()
+    } catch {
+      // said below
+    }
+    const secret = text ? keyBytes(text) : null
+    return secret ? { secret } : { problem: `The engine's functions key could not be read from ${keyFile}.` }
+  }
 
   server.middlewares.use(async (req, res, next) => {
     const url = req.url || ''
@@ -86,6 +109,8 @@ export function mountDevCompute(server, { foundationDir, key = null, now = () =>
     const body = await readBody(req, LIMITS.inputBytes)
     if (body === null) return refuse(res, 413, 'input-too-large')
 
+    const { secret, problem } = secretNow()
+    if (problem) return refuse(res, 503, 'runner-unavailable', problem)
     if (secret && !signedBy(secret, req.headers, body, now())) return refuse(res, 401, 'invalid-signature')
 
     let file
@@ -229,9 +254,9 @@ function refuse(res, status, error, message) {
  * @param {(line: string) => void} [options.log]
  * @returns {Promise<import('node:http').Server>} once it listens
  */
-export async function serveDevCompute({ foundationDir, key = null, port, host = '127.0.0.1', log = console.log }) {
+export async function serveDevCompute({ foundationDir, key = null, keyFile = null, port, host = '127.0.0.1', log = console.log }) {
   let handler = null
-  mountDevCompute({ middlewares: { use: (fn) => (handler = fn) } }, { foundationDir, key, log: () => {} })
+  mountDevCompute({ middlewares: { use: (fn) => (handler = fn) } }, { foundationDir, key, keyFile, log: () => {} })
   const server = createServer((req, res) => handler(req, res, () => refuse(res, 404, 'function-not-found')))
   await new Promise((resolve, reject) => {
     server.once('error', reject)
