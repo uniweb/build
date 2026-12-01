@@ -138,6 +138,35 @@ export async function loadComponentMeta(componentDir) {
 }
 
 /**
+ * `package.json`'s `uniweb.engine` — the oldest Application Engine release a foundation's code
+ * works with, as MAJOR.MINOR (or MAJOR.MINOR.PATCH), a string. `register` sends it as
+ * `info.engine` (`uwx/registry-package.js::buildInfo`), and a backend refuses the registration of
+ * a floor it doesn't serve: another major, or an older release.
+ *
+ * ⭐ The CLI raises it, and a developer seldom writes it: each time `uniweb dev` registers the
+ * foundation on the engine on their machine, it raises the floor to that engine's release, never
+ * lowering it, so the floor says what the code was tested against [Diego, 2026-11-30: "ok, go
+ * with engine and tell backend"].
+ *
+ * Absent is no floor. ⛔ A value that isn't such a string stops the build, naming what to write:
+ * a backend refuses it (`400`), and a floor dropped quietly would say the code runs anywhere.
+ *
+ * @param {*} value - the raw `uniweb.engine`, if any
+ * @param {string} packagePath - for the message
+ * @returns {{engine?: string}}
+ */
+function engineFloor(value, packagePath) {
+  if (value === undefined || value === null) return {}
+  if (typeof value !== 'string' || !/^\d+\.\d+(\.\d+)?$/.test(value)) {
+    throw new Error(
+      `[uniweb] ${packagePath}: \`uniweb.engine\` is ${JSON.stringify(value)}; it is the oldest engine release ` +
+        'the foundation works with, as a string such as "1.6". `uniweb dev` writes it; remove it, or write it so.'
+    )
+  }
+  return { engine: value }
+}
+
+/**
  * Normalize `package.json`'s `uniweb.supports` — the host services this
  * foundation is BUILT AGAINST.
  *
@@ -272,6 +301,8 @@ export async function loadPackageJson(srcDir) {
       ...normalizeSupports(pkg.uniweb?.supports, packagePath),
       // `uniweb.requires`, the same grammar: the services it cannot work without.
       ...normalizeSupports(pkg.uniweb?.requires, packagePath, 'requires'),
+      // `uniweb.engine`, the oldest Application Engine its code works with (`engineFloor`).
+      ...engineFloor(pkg.uniweb?.engine, packagePath),
     }
   } catch (error) {
     // A package.json that is there and cannot be read stops the build, as a `meta.js` does

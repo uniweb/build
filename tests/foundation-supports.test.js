@@ -230,3 +230,29 @@ describe('foundationSchemaToEntity — the other emitter agrees', () => {
     expect('supports' in sectionData(entity, 'info')).toBe(false)
   })
 })
+
+describe('uniweb.engine — the oldest engine release the foundation works with', () => {
+  const foundation = (doc) => doc.entities.find((e) => e.model === '@uniweb/foundation-schema')
+
+  it('⭐ reaches _self as written, and is absent when undeclared (no floor)', async () => {
+    expect((await loadPackageJson(foundationDir({ uniweb: { engine: '1.6' } }))).engine).toBe('1.6')
+    expect((await loadPackageJson(foundationDir({ uniweb: { engine: '1.6.2' } }))).engine).toBe('1.6.2')
+    expect('engine' in (await loadPackageJson(foundationDir({})))).toBe(false)
+    expect((await buildSchema(foundationDir({ uniweb: { engine: '1.6' } })))._self.engine).toBe('1.6')
+  })
+
+  it('⛔ stops on a floor a backend would refuse: not a MAJOR.MINOR[.PATCH] string', async () => {
+    for (const engine of [1.6, '1', 'v1.6', '1.6.0+3.abc', '']) {
+      await expect(loadPackageJson(foundationDir({ uniweb: { engine } }))).rejects.toThrow(/`uniweb\.engine` is .*as a string such as "1\.6"/)
+    }
+  })
+
+  it('⭐ is hoisted onto info.engine and stripped from the blob, so the wire carries it once', () => {
+    const schema = schemaJson(undefined)
+    schema._self.engine = '1.6'
+    const f = foundation(buildRegistryPackage({ schema }))
+    expect(f.info.engine).toBe('1.6')
+    expect(f.schema._self.engine).toBeUndefined()
+    expect('engine' in foundation(buildRegistryPackage({ schema: schemaJson(undefined) })).info).toBe(false)
+  })
+})

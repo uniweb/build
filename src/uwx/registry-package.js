@@ -365,6 +365,10 @@ function buildInfo(self, org, digest, runtime) {
   // that knows the field always writes it, `[]` included, and its presence is what says
   // `supports` is complete; ABSENT means a build from before the field.
   if (Array.isArray(self.requires)) info.requires = self.requires
+  // The oldest engine release its code works with (`package.json`'s `uniweb.engine`, `engineFloor`
+  // in `schema.js`). A backend lifts it at registration, as it lifts `runtime`, and refuses a floor
+  // it doesn't serve. Absent is no floor.
+  if (typeof self.engine === 'string') info.engine = self.engine
   return info
 }
 
@@ -386,7 +390,7 @@ function buildSchemaBlob(schema, org) {
   // Every key hoisted into `info` is stripped here, so the wire carries each
   // fact ONCE. Two copies of one fact is a drift liability, and the copy inside
   // an opaque blob is the one nobody would think to update.
-  const { name: _n, version: _v, description: _d, role: _r, supports: _s, requires: _q, ...selfConfig } =
+  const { name: _n, version: _v, description: _d, role: _r, supports: _s, requires: _q, engine: _e, ...selfConfig } =
     rest._self || {}
   return normalizeFoundationSchema({ ...rest, _self: selfConfig }, { scope: org || undefined })
 }
