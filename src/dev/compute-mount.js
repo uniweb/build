@@ -9,41 +9,40 @@ import { foundationScope } from '../foundation/scope-define.js'
 import { loadFoundationConfig } from '../schema.js'
 import { resolveFoundationSrcDir } from '../utils/foundation-source-root.js'
 
-/** Where `uniweb dev` answers a local backend's compute calls. */
+/** The path the runner answers under: `/_compute/{scope}/{name}/{version}/{export}`. */
 export const DEV_COMPUTE_ADDRESS = '/_compute'
 
-/** The variable that hands the runner the site's functions key, so it checks each call's signature. */
-export const FUNCTIONS_KEY_ENV = 'UNIWEB_FUNCTIONS_KEY'
-
 /**
- * The variable that names the FILE holding that key, read at each call: how `uniweb dev` hands the
- * runner the key of an engine `uniweb engine setup` made, which writes a new one when it is reset.
- * Read once, the runner refused the engine's calls until `uniweb dev` restarted. A key given as a
- * value (`FUNCTIONS_KEY_ENV`, set by the developer for an engine of their own) wins.
+ * The variable that names the FILE holding the engine's functions key, read at each call: how
+ * `uniweb dev` hands the runner the key of the engine `uniweb engine setup` made, which writes a new
+ * one when it is reset. Read once, the runner refused the engine's calls until `uniweb dev` restarted.
  */
 export const FUNCTIONS_KEY_FILE_ENV = 'UNIWEB_FUNCTIONS_KEY_FILE'
 
-/** The variable that names the port the runner answers on, on a server of its own (`serveDevCompute`). */
+/**
+ * The variable that names the port the runner answers on (`serveDevCompute`): the one the engine
+ * `uniweb engine setup` made was given for it. `uniweb dev` alone sets it, and refuses it from a
+ * person's environment, where it once served an engine run by hand.
+ */
 export const FUNCTIONS_PORT_ENV = 'UNIWEB_FUNCTIONS_PORT'
 
 /**
  * The variable that names the address that server listens on, when IPv4 loopback is not where the
- * backend reaches this machine: Apple's `container` reaches it only at its network's gateway.
+ * engine reaches this machine: Apple's `container` reaches it only at its network's gateway.
  */
 export const FUNCTIONS_HOST_ENV = 'UNIWEB_FUNCTIONS_HOST'
 
 /**
- * `uniweb dev`'s compute runner — what answers a backend running on the developer's machine when
- * one of its integrations calls a compute function.
+ * `uniweb dev`'s compute runner — what answers the engine on the developer's machine when one of
+ * its integrations calls a compute function.
  *
  * On the platform a site's backend calls a function at the address it was given for its runner,
  * `POST <runner>/{scope}/{name}/{version}/{export}`, with the integration's JSON as the body, and
- * the runner answers with the function's object. A backend on the developer's machine has no such
- * runner, so the dev server is one: point the backend's runner address at
- * `http://<this machine>:<dev port>/_compute`, and each call runs the function **from the working
- * copy** — the foundation's `src/compute/`, or a library's `compute/` that its `main.js` names — so
- * an edited function answers its next call with nothing registered again. `{version}` is not read:
- * the working copy is the version.
+ * the runner answers with the function's object. The engine `uniweb engine setup` made was given a
+ * runner on this machine at setup, and `uniweb dev` is that runner (`serveDevCompute`): each call
+ * runs the function **from the working copy** — the foundation's `src/compute/`, or a library's
+ * `compute/` that its `main.js` names — so an edited function answers its next call with nothing
+ * registered again. `{version}` is not read: the working copy is the version.
  *
  * ⭐ THE PLATFORM'S RULES, AND ITS REPLIES. Each call runs under `runComputeFunction`, the rules
  * `uniweb compute run` enforces (the web's globals, no network, frozen built-in prototypes, the
@@ -59,31 +58,25 @@ export const FUNCTIONS_HOST_ENV = 'UNIWEB_FUNCTIONS_HOST'
  * run only warns. A function that passes here should not be stopped live; this machine is not that
  * one, so a call close to the limit may go either way.
  *
- * ⭐ THE SIGNATURE, WHEN GIVEN THE KEY. A backend signs each call with the site's functions key
- * (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<base64 HMAC-SHA256>`). Given the key in
- * `UNIWEB_FUNCTIONS_KEY`, the runner checks it, the timestamp within five minutes; without it, it
- * takes the call as it comes, since only the developer's own backend reaches it.
+ * ⭐ THE SIGNATURE. The engine signs each call with its functions key (`webhook-id`,
+ * `webhook-timestamp`, `webhook-signature: v1,<base64 HMAC-SHA256>`). Given the file holding that
+ * key, the runner reads it at each call and checks the signature, the timestamp within five
+ * minutes, and refuses a call while the file can't be read as a key. Calls from an engine that
+ * names no key file are taken as they come.
  *
- * ⛔ Registered SYNCHRONOUSLY, like `mountDevApi`: Vite runs the middleware registered before
- * `configureServer` returns ahead of its SPA fallback.
- *
- * @param {import('vite').ViteDevServer} server
  * @param {object} options
  * @param {string} options.foundationDir - the foundation whose functions it runs
- * @param {string|null} [options.key] - the site's functions key (`whsec_…`); null takes unsigned calls
- * @param {string|null} [options.keyFile] - a file holding that key, read at each call, when no `key`
- *   is given; a call is refused while it can't be read as one
+ * @param {string|null} [options.keyFile] - the file holding the engine's functions key (`whsec_…`),
+ *   read at each call; null takes unsigned calls
  * @param {() => number} [options.now] - seconds since the epoch, injected in tests
- * @param {(line: string) => void} [options.log]
- * @returns {string} the address it answers at
+ * @returns {(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, next: () => void) => Promise<void>}
+ *   answers a call under `DEV_COMPUTE_ADDRESS`, and passes anything else to `next`
  */
-export function mountDevCompute(server, { foundationDir, key = null, keyFile = null, now = () => Math.floor(Date.now() / 1000), log = console.log }) {
+export function devComputeHandler({ foundationDir, keyFile = null, now = () => Math.floor(Date.now() / 1000) }) {
   const prefix = DEV_COMPUTE_ADDRESS
-  const fixed = key ? keyBytes(key) : null
-  if (key && !fixed) throw new Error(`${FUNCTIONS_KEY_ENV} is not a functions key: it is \`whsec_\` and a base64 secret.`)
-  /** The key to check this call with: the one given, else the file's as it is now, else none. */
+  /** The key to check this call with: the file's as it is now, or none without a file. */
   const secretNow = () => {
-    if (fixed || !keyFile) return { secret: fixed }
+    if (!keyFile) return { secret: null }
     let text = null
     try {
       text = readFileSync(keyFile, 'utf8').trim()
@@ -94,7 +87,7 @@ export function mountDevCompute(server, { foundationDir, key = null, keyFile = n
     return secret ? { secret } : { problem: `The engine's functions key could not be read from ${keyFile}.` }
   }
 
-  server.middlewares.use(async (req, res, next) => {
+  return async (req, res, next) => {
     const url = req.url || ''
     if (url !== prefix && !url.startsWith(`${prefix}/`)) return next()
     const path = url.slice(prefix.length).split('?')[0]
@@ -144,10 +137,7 @@ export function mountDevCompute(server, { foundationDir, key = null, keyFile = n
       default:
         return refuse(res, 422, 'function-failed', message)
     }
-  })
-
-  log(`[dev-compute] ${prefix}/* runs this project's compute functions for a backend on this machine`)
-  return prefix
+  }
 }
 
 /**
@@ -228,7 +218,8 @@ function refuse(res, status, error, message) {
 }
 
 /**
- * The runner on a server of its own, on `127.0.0.1:<port>` — what a backend in Docker calls.
+ * The runner on a server of its own, on `127.0.0.1:<port>` — what the engine calls, on the port it
+ * was given at setup, which `uniweb dev` names (`FUNCTIONS_PORT_ENV`).
  *
  * ⭐ WHY NOT THE DEV SERVER'S OWN ADDRESS. A backend running in Docker reaches this machine through
  * `host.docker.internal`, over IPv4, and the dev server listens where `localhost` resolves, which
@@ -244,24 +235,24 @@ function refuse(res, status, error, message) {
  * runner URL; the gateway answers only containers on that network, as loopback answers only this
  * machine.
  *
- * It answers exactly what `mountDevCompute` answers, under the same `/_compute` path.
+ * It answers what `devComputeHandler` answers, under `/_compute`, and anything else as a function it
+ * doesn't have.
  *
  * @param {object} options
  * @param {string} options.foundationDir
- * @param {string|null} [options.key]
+ * @param {string|null} [options.keyFile] - the file holding the engine's functions key
  * @param {number} options.port
  * @param {string} [options.host]
  * @param {(line: string) => void} [options.log]
  * @returns {Promise<import('node:http').Server>} once it listens
  */
-export async function serveDevCompute({ foundationDir, key = null, keyFile = null, port, host = '127.0.0.1', log = console.log }) {
-  let handler = null
-  mountDevCompute({ middlewares: { use: (fn) => (handler = fn) } }, { foundationDir, key, keyFile, log: () => {} })
+export async function serveDevCompute({ foundationDir, keyFile = null, port, host = '127.0.0.1', log = console.log }) {
+  const handler = devComputeHandler({ foundationDir, keyFile })
   const server = createServer((req, res) => handler(req, res, () => refuse(res, 404, 'function-not-found')))
   await new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen(port, host, resolve)
   })
-  log(`[dev-compute] http://${host}:${port}${DEV_COMPUTE_ADDRESS}/* runs this project's compute functions for a backend on this machine`)
+  log(`[dev-compute] http://${host}:${port}${DEV_COMPUTE_ADDRESS}/* runs this project's compute functions for the engine on this machine`)
   return server
 }

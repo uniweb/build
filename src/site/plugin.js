@@ -249,7 +249,7 @@ import { answerFromFiles } from '../dev/records-files.js'
 import { mountDevSearch } from '../dev/search-endpoint.js'
 import { readEndpoint } from '@uniweb/core/services'
 import { getSearchIndexFilename } from '@uniweb/projections/search'
-import { mountDevCompute, serveDevCompute, FUNCTIONS_HOST_ENV, FUNCTIONS_KEY_ENV, FUNCTIONS_KEY_FILE_ENV, FUNCTIONS_PORT_ENV } from '../dev/compute-mount.js'
+import { serveDevCompute, FUNCTIONS_HOST_ENV, FUNCTIONS_KEY_FILE_ENV, FUNCTIONS_PORT_ENV } from '../dev/compute-mount.js'
 import { mountDevSubmit } from '../dev/submit-mount.js'
 import { mountPublished } from '../dev/published-mount.js'
 import { readPublished, localServices, queriesInFull } from './published.js'
@@ -889,26 +889,20 @@ export function siteContentPlugin(options = {}) {
           })
         }
 
-        // A backend on this machine (`$devBackend: <address>`) runs its integrations' compute
-        // calls against a runner; the dev server is that runner, from the working copy
-        // (`../dev/compute-mount.js`). Synchronous for the same reason as the mount above.
+        // The engine `uniweb engine setup` made (`$devBackend: <address>`) runs its integrations'
+        // compute calls against a runner on this machine, at the port it was given at setup, which
+        // `uniweb dev` names; the runner answers there from the working copy, checking each call
+        // with the engine's key, read from its file at each call (`../dev/compute-mount.js`). On a
+        // server of its own, on IPv4 loopback: a backend in Docker reaches this machine over IPv4
+        // only, and the dev server may be listening on `::1` (`serveDevCompute`). Apple's
+        // `container` reaches it only at its network's gateway, which `uniweb dev` names then.
+        // Never on the dev server's own port, which no engine is given.
         if (foundationPath && forwardsDevBackend(resolvedSitePath)) {
-          const key = process.env[FUNCTIONS_KEY_ENV] || null
-          // The key of an engine `uniweb engine setup` made, read at each call (`FUNCTIONS_KEY_FILE_ENV`).
-          const keyFile = process.env[FUNCTIONS_KEY_FILE_ENV] || null
-          try {
-            mountDevCompute(devServer, { foundationDir: foundationPath, key, keyFile })
-          } catch (err) {
-            console.error(`[dev-compute] ${err.message}`)
-          }
-          // ⭐ And on a server of its own, on IPv4 loopback, when `uniweb dev` names the port its
-          // engine was given for it: a backend in Docker reaches this machine over IPv4 only, and
-          // the dev server may be listening on `::1` (`serveDevCompute`). Apple's `container`
-          // reaches it only at its network's gateway, which `uniweb dev` names then.
           const port = Number(process.env[FUNCTIONS_PORT_ENV])
           if (Number.isInteger(port) && port > 0) {
             const host = process.env[FUNCTIONS_HOST_ENV] || '127.0.0.1'
-            serveDevCompute({ foundationDir: foundationPath, key, keyFile, port, host })
+            const keyFile = process.env[FUNCTIONS_KEY_FILE_ENV] || null
+            serveDevCompute({ foundationDir: foundationPath, keyFile, port, host })
               .then((runner) => devServer.httpServer?.once('close', () => runner.close()))
               .catch((err) =>
                 console.error(`[dev-compute] the compute runner could not listen on ${host}:${port}: ${err.message}. The engine's compute calls will fail.`)
