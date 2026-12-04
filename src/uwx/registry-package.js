@@ -15,7 +15,7 @@
  *       name, label?, description?, rules: { model, keys_from?, …the rest as written }
  *     - model: "@uniweb/vendor-schema"   # one per compute file this foundation defines (src/compute/)
  *       name, exports, sha256, size      # the file itself goes up after, by its sha256
- *     - model: "@uniweb/foundation-schema"   # the foundation (info/schema/i18n/data-schemas/mappings/vendors)
+ *     - model: "@uniweb/foundation-schema"   # the foundation (info/schema/i18n/data-schemas/mappings/vendors/agent)
  *
  * `buildSchemaOnlyPackage` (below) assembles the foundation-LESS variant — only
  * `@uniweb/data-schema` entities, no foundation-schema — for a schemas-only
@@ -34,6 +34,7 @@ import { normalizeFoundationSchema } from '@uniweb/schemas/foundation'
 import { parseOptionsRef } from '@uniweb/schemas/format'
 import { qualifyRef } from '@uniweb/schemas/refs'
 import { mappingInFull } from '../foundation/mappings.js'
+import { toolsOnTheWire } from '../foundation/tools.js'
 import { toDataSchemaDeclaration, optionsSectionPath } from './data-schema.js'
 import { checkFoundationName, checkRegistrationScope, splitFoundationName } from '../foundation-name.js'
 
@@ -123,6 +124,9 @@ export function buildRegistryPackage({ schema, foundationDir, scope, exporter, e
     'data-schemas': { refs: buildRefs(dataSchemas, scoped) },
     ...(mappingRefs.length && { mappings: { refs: mappingRefs } }),
     ...(vendorRefs.length && { vendors: { refs: vendorRefs } }),
+    // The agent tools its code offers, for an owner to choose from: names, labels and descriptions,
+    // never the code or `input_schema` (`foundation/tools.js`). Absent when it declares none.
+    ...(Object.keys(schema._tools || {}).length && { agent: { tools: toolsOnTheWire(schema._tools) } }),
   }
 
   // Data schemas, then mappings, then compute files, then the foundation: a backend installs them in
@@ -373,7 +377,7 @@ function buildInfo(self, org, digest, runtime) {
 }
 
 // The foundation schema an editor reads: the whole renderable schema.json MINUS identity
-// and MINUS dataSchemas, _mappings and _compute (each registered as its own entity, or named by ref), shipped as one object the backend stores and serves, and never
+// and MINUS dataSchemas, _mappings, _compute and _tools (each registered as its own entity, or named by ref), shipped as one object the backend stores and serves, and never
 // reads into (custodian).
 //
 // ⭐ IN ITS NORMALIZED FORM — `schemaFormat: 3` (`@uniweb/schemas/foundation`, ruled
@@ -386,7 +390,7 @@ function buildInfo(self, org, digest, runtime) {
 // It throws for a `data:` value that cannot be normalized — an inline field map that is
 // not a valid data schema — naming the component and the key; the build warns of it first.
 function buildSchemaBlob(schema, org) {
-  const { dataSchemas: _ds, _mappings: _m, _compute: _v2, ...rest } = schema
+  const { dataSchemas: _ds, _mappings: _m, _compute: _v2, _tools: _t, ...rest } = schema
   // Every key hoisted into `info` is stripped here, so the wire carries each
   // fact ONCE. Two copies of one fact is a drift liability, and the copy inside
   // an opaque blob is the one nobody would think to update.

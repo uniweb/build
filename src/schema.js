@@ -1478,6 +1478,17 @@ export async function buildSchema(srcDir, derivedSupports = null, { strict = tru
     Object.assign(compute, map)
   }
 
+  // Its agent tools — every file in its `tools/` folder (`foundation/tools.js`): the name, label and
+  // description an owner chooses from. The tool's code and `input_schema` stay in the foundation.
+  // Editor-time: `_tools`, never on a page.
+  const tools = {}
+  {
+    const { buildToolMap } = await import('./foundation/tools.js')
+    for (const [name, { label, description }] of Object.entries(await buildToolMap(srcDir))) {
+      tools[name] = { ...(label !== undefined && { label }), description }
+    }
+  }
+
   // Discover layouts from src/layouts/
   const layouts = await discoverLayoutsInPath(srcDir)
   // The layout a page that names none renders with — the entry gets the same answer
@@ -1567,6 +1578,7 @@ export async function buildSchema(srcDir, derivedSupports = null, { strict = tru
     ...(Object.keys(dataSchemas).length > 0 && { dataSchemas }),
     ...(Object.keys(mappings).length > 0 && { _mappings: mappings }),
     ...(Object.keys(compute).length > 0 && { _compute: compute }),
+    ...(Object.keys(tools).length > 0 && { _tools: tools }),
     ...(Object.keys(layouts).length > 0 && { _layouts: layouts }),
     ...components,
   }
