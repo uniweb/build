@@ -23,7 +23,7 @@
  *
  * The build refuses what cannot be registered, so the author learns of it at the build:
  *
- *   - a file that is not a map;
+ *   - a file that is not a map, or two files with one name (`a.js` and `a.json`);
  *   - a name that is not 1–128 characters of `A–Z a–z 0–9 _ -` (the model provider's rule);
  *   - a `description` that is missing or not text, or a `label` that is not text;
  *   - an `input_schema` that is not a map.
@@ -73,8 +73,14 @@ export async function buildToolMap(srcDir) {
   if (!files.length) return {}
   const map = {}
   const found = []
+  const seen = new Map()
   for (const { name, file } of files) {
     const at = `src/${TOOLS_DIR}/${basename(file)}`
+    if (seen.has(name)) {
+      found.push(`${at}: \`${seen.get(name)}\` already declares the tool \`${name}\`; a tool is one file.`)
+      continue
+    }
+    seen.set(name, basename(file))
     let decl
     try {
       decl = await loadMappingFile(file)

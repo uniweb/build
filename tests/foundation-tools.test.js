@@ -53,6 +53,12 @@ describe('src/tools/', () => {
     }
   })
 
+  it('refuses two files with one name', async () => {
+    w('a.js', "export default { description: 'd' }\n")
+    w('a.json', JSON.stringify({ description: 'd' }))
+    expect((await buildToolMap(SRC).catch((e) => e)).message).toContain('already declares the tool `a`')
+  })
+
   it('a name the file states, when it agrees, is fine', async () => {
     w('draft_course.json', JSON.stringify({ name: 'draft_course', description: 'd' }))
     expect(Object.keys(await buildToolMap(SRC))).toEqual(['draft_course'])
