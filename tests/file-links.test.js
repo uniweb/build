@@ -106,6 +106,32 @@ describe('built', () => {
   })
 })
 
+describe('a heading repeated', () => {
+  const pageOf = (pages, route) => pages.find((p) => p.route === route)
+
+  it("leads GitHub's numbered anchor to the heading it numbers, the page numbering it alike", async () => {
+    w('mount/03-e.md', '# E\n\n## Example\n\nOne.\n\n## Example\n\nTwo.\n')
+    w('mount/04-f.md', '# F\n\n[first](./03-e.md#example), [second](./03-e.md#example-1).\n')
+    const { pages } = await collectSiteContent(join(ROOT, 'site'))
+    expect(hrefs(pageOf(pages, '/docs/f').sections[0].content)).toEqual(['/docs/e#example', '/docs/e#example-1'])
+  })
+
+  it("numbers a page's headings across its files, as the page draws them", async () => {
+    w('site/pages/about/1-one.md', '# One\n\n## Setup\n\nOn to [the other](./2-two.md#setup).\n')
+    w('site/pages/about/2-two.md', '# Two\n\n## Setup\n')
+    const { pages } = await collectSiteContent(join(ROOT, 'site'))
+    expect(hrefs(pageOf(pages, '/about').sections[0].content)).toEqual(['/about#setup-1'])
+  })
+
+  it('reads the same pushed', async () => {
+    w('mount/03-e.md', '# E\n\n## Example\n\nOne.\n\n## Example\n\nTwo.\n')
+    w('mount/04-f.md', '# F\n\n[second](./03-e.md#example-1).\n')
+    const document = await siteProjectToDocument(join(ROOT, 'site'))
+    const f = document.pages.find((p) => p.$id === 'docs').$children.find((p) => p.$id === 'f')
+    expect(hrefs(f.page_sections[0].content.en)).toEqual(['/docs/e#example-1'])
+  })
+})
+
 describe('pushed', () => {
   it('reads the same as built', async () => {
     const document = await siteProjectToDocument(join(ROOT, 'site'))

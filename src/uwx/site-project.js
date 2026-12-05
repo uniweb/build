@@ -1449,13 +1449,13 @@ function pageFileTargets(ctx, pages, sourceLocale) {
       const files = []
       if (place?.kind === 'md' && record.page_sections?.length === 1) {
         const section = record.page_sections[0]
-        files.push({ file: place.file, id: recordStableId(section), content: contentOf(section) })
+        files.push({ file: place.file, id: recordStableId(section), content: contentOf(section), top: true })
       } else if (place?.kind === 'folder' && (place.mount ? place.mount.mode : ctx.files.levelMode(place.dir)) === 'sections') {
         const bases = sectionFileBases(record.page_sections || [])
         const visit = (list, child) => {
           for (const section of list || []) {
             const file = existingSectionFile(place.dir, bases.get(section), recordStableId(section), { child })
-            if (file) files.push({ file, id: recordStableId(section), content: contentOf(section) })
+            if (file) files.push({ file, id: recordStableId(section), content: contentOf(section), top: !child })
             visit(section?.$children, true)
           }
         }

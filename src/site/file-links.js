@@ -74,18 +74,71 @@ export function githubAnchor(text) {
   return String(text).normalize('NFC').toLowerCase().trim().replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '').replace(/\s/g, '-')
 }
 
-/** Each anchor a link might name for a document's headings, and the id it has on the page. */
-function anchorsOf(doc, anchors = new Map()) {
-  for (const node of doc?.content || []) {
-    if (node?.type === 'heading') {
-      const text = textOf(node)
-      const id = node.attrs?.id || siteAnchor(text)
-      anchors.set(id, id)
-      anchors.set(siteAnchor(text), id)
-      anchors.set(githubAnchor(text), id)
+/**
+ * Anchors for headings in order, each its own: an author's id as written, and one made from a heading's
+ * text by `slug`, numbered when an earlier heading has it (`example`, `example-1`) and never one another
+ * heading holds. With `siteAnchor` it is what `numberAnchors` in `@uniweb/kit` gives a page's headings,
+ * and with `githubAnchor` what GitHub gives a file's. `_contracts/` holds the first to kit's.
+ */
+export function numberAnchors(headings, slug = siteAnchor) {
+  const taken = new Set(headings.map((heading) => heading.authored).filter(Boolean))
+  const counts = new Map()
+  return headings.map(({ authored, text }) => {
+    if (authored) return authored
+    const base = slug(text)
+    if (!base) return base
+    let n = counts.get(base) ?? 0
+    let anchor = n ? `${base}-${n}` : base
+    while (taken.has(anchor)) {
+      n += 1
+      anchor = `${base}-${n}`
     }
-    if (node?.content) anchorsOf(node, anchors)
+    counts.set(base, n)
+    taken.add(anchor)
+    return anchor
+  })
+}
+
+/**
+ * The headings a page numbers: each top-level heading of its files, in order, but a `#>` label line,
+ * which the page draws as a paragraph. What kit numbers on the page (`headingAnchor`): its body
+ * sections' parsed headings.
+ */
+const numberedIn = (doc) => (doc?.content || []).filter((node) => node?.type === 'heading' && node.attrs?.role !== 'pretitle')
+
+/**
+ * Each anchor a link might name for a file's headings, and the id it has on the page: the page's own,
+ * numbered across the page's files; GitHub's, numbered within the file, as a link written for the file
+ * there names it; and the text's own, for the first heading of that text in the file. A heading inside
+ * another block (a quote, a list, an inset's body) has the anchor its text gives, unnumbered, as kit
+ * gives it.
+ *
+ * @param {object} doc - the file's document
+ * @param {string[]} onPage - the page's anchors for this file's numbered headings, in order
+ */
+function anchorsOf(doc, onPage) {
+  const anchors = new Map()
+  const headings = numberedIn(doc)
+  const texts = headings.map(textOf)
+  const github = numberAnchors(texts.map((text) => ({ authored: null, text })), githubAnchor)
+  headings.forEach((node, i) => {
+    const id = onPage[i]
+    anchors.set(id, id)
+    if (node.attrs?.id) anchors.set(node.attrs.id, id)
+    anchors.set(github[i], id)
+    if (!anchors.has(siteAnchor(texts[i]))) anchors.set(siteAnchor(texts[i]), id)
+  })
+  const nested = (node) => {
+    for (const child of node?.content || []) {
+      if (child?.type === 'heading' && !headings.includes(child)) {
+        const text = textOf(child)
+        const id = child.attrs?.id || siteAnchor(text)
+        for (const name of [id, siteAnchor(text), githubAnchor(text)]) if (!anchors.has(name)) anchors.set(name, id)
+      }
+      if (child?.content) nested(child)
+    }
   }
+  nested(doc)
   return anchors
 }
 
@@ -111,16 +164,27 @@ function rewriteDoc(node, rewrite) {
  * The pages a site's files became, for the links written as files: each file by its real path, with
  * its page's route, its section's id where the page is of several files, and its headings' anchors.
  *
- * @param {Array<{ route: string, files: Array<{ file: string, id: string|null, content: object }> }>} pages
+ * @param {Array<{ route: string, files: Array<{ file: string, id: string|null, content: object, top?: boolean }> }>} pages
+ *   — `top: false` for a child section's file, which the page doesn't number
  * @returns {Map<string, { route: string, section: string|null, anchors: Map<string, string> }>}
  */
 export function fileLinkTargets(pages) {
   const files = new Map()
   for (const { route, files: held } of pages) {
-    for (const { file, id, content } of held) {
+    // The page numbers its headings across its own sections' files, in order, as the page draws them.
+    // A child section's file (`@`-prefixed, nested) is drawn by its parent's type, so its headings
+    // have the anchors their text gives, as kit gives them.
+    const numbered = held.map(({ content, top }) => (top === false ? [] : numberedIn(content)))
+    const onPage = numberAnchors(numbered.flat().map((node) => ({ authored: node.attrs?.id || null, text: textOf(node) })))
+    let at = 0
+    held.forEach(({ file, id, content, top }, i) => {
+      const mine =
+        top === false
+          ? numberedIn(content).map((node) => node.attrs?.id || siteAnchor(textOf(node)))
+          : onPage.slice(at, (at += numbered[i].length))
       // A page of several files: this file is a section of it, with an anchor of its own.
-      files.set(real(file), { route, section: held.length > 1 ? id || null : null, anchors: anchorsOf(content) })
-    }
+      files.set(real(file), { route, section: held.length > 1 ? id || null : null, anchors: anchorsOf(content, mine) })
+    })
   }
   return files
 }
@@ -155,9 +219,15 @@ export function rewriteFileLinks(pages, { siteRoot, warn }) {
   const files = fileLinkTargets(
     pages.map(({ route, sections }) => {
       const held = []
-      eachSection(sections, (section) => {
-        if (FILES.has(section)) held.push({ file: FILES.get(section), id: section.stableId || section.$id || null, content: section.content })
-      })
+      const add = (top) => (section) => {
+        if (FILES.has(section)) held.push({ file: FILES.get(section), id: section.stableId || section.$id || null, content: section.content, top })
+      }
+      for (const section of sections || []) {
+        if (!section || typeof section !== 'object') continue
+        add(true)(section)
+        eachSection(section.subsections, add(false))
+        eachSection(section.$children, add(false))
+      }
       return { route, files: held }
     })
   )
