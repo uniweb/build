@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, afterEach } from 'vitest'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -142,7 +142,7 @@ describe('the dev server states where it listens', () => {
       })
       expect(guessed.status).toBe(403)
       const asked = await fetch(route, { headers: { 'x-uniweb-dev-token': record.token } })
-      expect(await asked.json()).toEqual({ pid: process.pid })
+      expect(await asked.json()).toEqual({ pid: process.pid, site: realpathSync(site) })
     } finally {
       await server.close()
     }
@@ -173,6 +173,24 @@ describe('the dev server states where it listens', () => {
       const theirs = JSON.parse(readFileSync(join(other, DEV_SERVER_RECORD), 'utf8'))
       writeRecord(site, { ...theirs, token: 'not-this-one' })
       expect(await runningDevServer(site)).toBeNull()
+    } finally {
+      await server.close()
+    }
+  })
+
+  it('⭐ a record copied with its site is not the copy\'s — the server says which site it serves', async () => {
+    const site = tempSite()
+    const copy = tempSite()
+    const server = await serve(site)
+    try {
+      // `cp -R` while the original's server runs: the record comes along, token and all.
+      const record = JSON.parse(readFileSync(join(site, DEV_SERVER_RECORD), 'utf8'))
+      writeRecord(copy, record)
+      expect(await runningDevServer(copy)).toBeNull()
+      expect(existsSync(join(copy, DEV_SERVER_RECORD))).toBe(false)
+      expect(await stopDevServer(copy)).toEqual({ none: true })
+      // The original's is still believed, and its server still runs.
+      expect((await runningDevServer(site))?.pid).toBe(record.pid)
     } finally {
       await server.close()
     }

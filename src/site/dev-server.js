@@ -22,9 +22,12 @@
  * ⭐ A RECORD IS A CLAIM, CHECKED WHEN READ (`runningDevServer`). A server that did not get to close
  * — killed, its machine restarted — leaves its record behind, and its pid may since name another
  * process. So the record counts only while the server at its address, asked with the record's
- * token, answers with the record's pid. One whose process is gone is removed; one that does not
- * answer so is not believed, and the next server to listen replaces it. Nothing stops a process
- * this has not confirmed is the site's dev server.
+ * token, answers with the record's pid and the site it serves. One whose process is gone is
+ * removed; one that does not answer so is not believed, and the next server to listen replaces it.
+ * Nothing stops a process this has not confirmed is the site's dev server. ⛔ The site is part of
+ * the answer because a record travels with its directory: a copy of a site made while its server
+ * ran held a record that server confirmed, token and all, so `uniweb dev` in the copy left it
+ * alone as its own and `--stop` stopped the original's server (until 2026-12-05).
  *
  * ⭐ A STOP IS ASKED FOR, AND THE SERVER EXITS 0 (`stopDevServer`). Vite exits a SIGTERM with 143,
  * which the package manager running the site's dev script reports as a failed script, so a
@@ -37,11 +40,11 @@
  * (`strictPort`), never another (`config.js`).
  */
 
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 /** The dev server's record, under the site's `.uniweb/`. */
 export const DEV_SERVER_RECORD = join('.uniweb', 'dev-server.json')
@@ -72,6 +75,15 @@ export function requestedDevPort(env = process.env) {
     throw new Error(`${DEV_PORT_ENV} is "${value}", which is not a port (1–65535).`)
   }
   return port
+}
+
+/** The site a server serves, as it says and as a reader compares: one path whichever way it was reached. */
+function siteOf(siteRoot) {
+  try {
+    return realpathSync(siteRoot)
+  } catch {
+    return resolve(siteRoot)
+  }
 }
 
 /** The record at `siteRoot` as written, or null. Unchecked — `runningDevServer` checks it. */
@@ -162,8 +174,9 @@ function isAlive(pid) {
 
 /**
  * The site's running dev server — its record — or null. Confirmed by asking the server at the
- * record's address who it is. A record whose process is gone is removed; one no server confirms
- * is left for the next server to replace, since a busy one may answer late.
+ * record's address who it is. A record whose process is gone is removed, and so is one whose
+ * server says it serves another site: it was copied here with the site. One no server confirms is
+ * left for the next server to replace, since a busy one may answer late.
  *
  * @param {string} siteRoot
  * @param {{ timeout?: number }} [options]
@@ -177,7 +190,12 @@ export async function runningDevServer(siteRoot, { timeout = 2000 } = {}) {
     return null
   }
   const answer = await callDevServer(record, { timeout })
-  return answer?.pid === record.pid ? record : null
+  if (answer?.pid !== record.pid) return null
+  if (answer.site !== siteOf(siteRoot)) {
+    removeDevServerRecord(siteRoot, record.pid)
+    return null
+  }
+  return record
 }
 
 /**
@@ -234,6 +252,7 @@ export function devServerRecordPlugin(siteRoot, { env = process.env } = {}) {
     apply: (_config, { command }) => command === 'serve' && env[DEV_RECORD_ENV] === '1',
     configureServer(server) {
       const token = randomUUID()
+      const site = siteOf(siteRoot)
       server.middlewares.use(DEV_SERVER_ROUTE, (req, res) => {
         res.setHeader('Content-Type', 'application/json')
         if (!carriesToken(req, token)) {
@@ -245,7 +264,7 @@ export function devServerRecordPlugin(siteRoot, { env = process.env } = {}) {
           // Answered before it closes, so the caller hears it is stopping.
           return res.end(JSON.stringify({ stopping: true }), () => closeAndExit(server))
         }
-        res.end(JSON.stringify({ pid: process.pid }))
+        res.end(JSON.stringify({ pid: process.pid, site }))
       })
       const listen = server.listen.bind(server)
       server.listen = async (...args) => {
