@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
+import { createServer as createHttpServer } from 'node:http'
 import {
   devServerRecordPlugin,
   runningDevServer,
@@ -193,6 +194,21 @@ describe('the dev server states where it listens', () => {
       expect((await runningDevServer(site))?.pid).toBe(record.pid)
     } finally {
       await server.close()
+    }
+  })
+
+  it('a server that names no site, from an earlier build, is believed as it was then', async () => {
+    const site = tempSite()
+    // A dev server started before the project's build updated answers with its pid alone.
+    const older = createHttpServer((_req, res) => res.end(JSON.stringify({ pid: process.pid })))
+    await new Promise((done) => older.listen(0, '127.0.0.1', done))
+    try {
+      const { port } = older.address()
+      writeRecord(site, { url: `http://127.0.0.1:${port}/`, port, pid: process.pid, token: 'older', startedAt: new Date().toISOString() })
+      expect((await runningDevServer(site))?.pid).toBe(process.pid)
+      expect(existsSync(join(site, DEV_SERVER_RECORD))).toBe(true)
+    } finally {
+      await new Promise((done) => older.close(done))
     }
   })
 

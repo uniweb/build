@@ -175,7 +175,10 @@ function isAlive(pid) {
 /**
  * The site's running dev server — its record — or null. Confirmed by asking the server at the
  * record's address who it is. A record whose process is gone is removed, and so is one whose
- * server says it serves another site: it was copied here with the site. One no server confirms is
+ * server says it serves another site: it was copied here with the site. A server that names no
+ * site was started by a build from before servers named theirs, one still running when the
+ * project updated, or a site's own when the reader's build is newer: it is believed, as it was
+ * then, since removing its record leaves it running with nothing to stop it. One no server confirms is
  * left for the next server to replace, since a busy one may answer late.
  *
  * @param {string} siteRoot
@@ -191,7 +194,7 @@ export async function runningDevServer(siteRoot, { timeout = 2000 } = {}) {
   }
   const answer = await callDevServer(record, { timeout })
   if (answer?.pid !== record.pid) return null
-  if (answer.site !== siteOf(siteRoot)) {
+  if (typeof answer.site === 'string' && answer.site !== siteOf(siteRoot)) {
     removeDevServerRecord(siteRoot, record.pid)
     return null
   }
