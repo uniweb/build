@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { markdownToProseMirror } from '@uniweb/content-reader'
 import { spliceBody } from '../src/uwx/body-splice.js'
+import { sameMarkdownDocument } from '../src/uwx/same-content.js'
 import { writeSectionFile } from '../src/uwx/project-writer.js'
 
 const AUTHORED = [
@@ -81,6 +82,41 @@ describe('spliceBody', () => {
 
   it('CONTROL — the document unchanged gives the author\'s body back exactly', () => {
     expect(spliceBody(AUTHORED, markdownToProseMirror(AUTHORED))).toBe(AUTHORED)
+  })
+})
+
+// An attribute with no value is unset, as the vocabulary reads it, whether a writer gives it as `null`
+// or leaves it out: the reader itself writes a code block's `language: null` when it has none, and
+// leaves out a `title` it wasn't given. Until 2026-12-06 the two compared as different, so a pull
+// rewrote an author's block in the writer's form when the stored document used the other one.
+describe('an attribute with no value compares as unset', () => {
+  // Spelled in forms the writer doesn't use, so a block rewritten in the writer's form shows.
+  const FENCES = ['Run it:', '', '~~~', 'npm start', '~~~', '', '```js {title="src/app.js"}', 'run()', '```'].join('\n')
+
+  it('⭐ a block whose unset attributes are null, or left out, keeps the author\'s text', () => {
+    const doc = markdownToProseMirror(FENCES)
+    const [, bare, titled] = doc.content
+    expect(bare.attrs).toEqual({ language: null })
+    delete bare.attrs.language
+    Object.assign(titled.attrs, { tag: null, filename: null, highlight: null })
+    expect(spliceBody(FENCES, doc)).toBe(FENCES)
+  })
+
+  it('CONTROL — a value that changed is a change, and only its block is rewritten', () => {
+    const doc = markdownToProseMirror(FENCES)
+    doc.content[2].attrs.title = 'src/main.js'
+    const body = spliceBody(FENCES, doc)
+    expect(body).toContain('~~~\nnpm start\n~~~')
+    expect(body).toContain('title="src/main.js"')
+    expect(markdownToProseMirror(body)).toEqual(doc)
+  })
+
+  it('CONTROL — a value inside an attribute compares as it is: a data block\'s null is its data', () => {
+    const DATA = ['```yaml:card', 'title: Hello', 'note: null', '```'].join('\n')
+    const doc = markdownToProseMirror(DATA)
+    expect(doc.content[0].attrs.data).toEqual({ title: 'Hello', note: null })
+    delete doc.content[0].attrs.data.note
+    expect(sameMarkdownDocument(DATA, doc)).toBe(false)
   })
 })
 

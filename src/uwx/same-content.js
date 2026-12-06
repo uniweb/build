@@ -34,13 +34,26 @@ export function sameMarkdownDocument(markdown, doc, { resolve = null } = {}) {
   }
 }
 
-// A document without the attributes that only restate a default: an inset's `embedKind: 'visual'`,
-// which the parser writes and the pull's re-inlining (retired 2026-09-28) left out — so a body holding
-// an inset never compared as unchanged (measured 2026-09-26 on the `marketing` template's hero).
+// A document without the attributes that only restate a default, on its nodes and its marks:
+// - an attribute with no value. The vocabulary reads `null` as unset, and a writer may leave the key out
+//   instead; the reader itself does both, writing a code block's `language: null` when it has none and
+//   leaving out a `title` it wasn't given. ⛔ Until 2026-12-06 the two compared as different, so a block
+//   stored in the other form made a pull rewrite the section's whole body in the writer's form.
+// - an inset's `embedKind: 'visual'`, which the parser writes and the pull's re-inlining (retired
+//   2026-09-28) left out — so a body holding an inset never compared as unchanged (measured 2026-09-26
+//   on the `marketing` template's hero).
+// It walks nodes and marks only, so a value inside an attribute, such as a data block's data, compares as
+// it is: a `null` there is data.
 export function withoutDefaults(doc) {
-  return JSON.parse(JSON.stringify(doc), (_, v) => {
-    if (v?.type !== 'inset_ref' || v.attrs?.embedKind !== 'visual') return v
-    const { embedKind: _visual, ...attrs } = v.attrs
-    return { ...v, attrs }
-  })
+  if (!isPlainObject(doc)) return doc
+  const out = { ...doc }
+  if ('attrs' in doc) {
+    const restated = (key, value) => value == null || (doc.type === 'inset_ref' && key === 'embedKind' && value === 'visual')
+    const attrs = Object.entries(isPlainObject(doc.attrs) ? doc.attrs : {}).filter(([key, value]) => !restated(key, value))
+    if (attrs.length) out.attrs = Object.fromEntries(attrs)
+    else delete out.attrs
+  }
+  if (Array.isArray(doc.marks)) out.marks = doc.marks.map(withoutDefaults)
+  if (Array.isArray(doc.content)) out.content = doc.content.map(withoutDefaults)
+  return out
 }
