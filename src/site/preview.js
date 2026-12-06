@@ -13,9 +13,9 @@
  * ⭐ It resolves the declared foundation; it never substitutes one. The answer names the ref it is
  * for, and `detectFoundationType` honors it for that ref alone — which is what separates it from the
  * `UNIWEB_FOUNDATION_REF` override `config.js` retired, a way for a site to be rendered by code its
- * own `site.yml` did not name. The code may be a newer patch of that version than the one it names:
- * a publish delivers the newest that changes only code, and the preview shows what a publish would
- * put live. That is the backend resolving the declared version, never a substitute anyone chose.
+ * own `site.yml` did not name. The code may be a newer release of that version's major than the one
+ * it names: a publish delivers the newest, and the preview shows what a publish would put live. That
+ * is the backend resolving the declared version, never a substitute anyone chose.
  *
  * ⭐ And a media URL the clone kept is the backend's own. A pull keeps any serve URL it cannot map
  * back to an author's file (`uwx/asset-map.js::restoreAssetRefs`, *"the URL that works"*), and a
