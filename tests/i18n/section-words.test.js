@@ -131,6 +131,23 @@ describe('withWords — the defaults written in as the section’s own block', (
     expect(content.items.map((item) => [item.title, item.data])).toEqual([['First', {}], ['Second', {}]])
   })
 
+  it('under the section’s heading, before the break that starts its items', () => {
+    // ⛔ Refused until 2026-12-07: a block was tried at the end, before each heading and at the top,
+    // and in a section whose items follow a `---` each of those is an item's place or moves its heading.
+    const text = '---\ntype: Career\n---\n\n#> Projects\n\n## Current projects\n\n---\n\n#### 2022\n\n### Time for sale\n\nFunded.\n\n#### 2018\n\n### Other hands\n\nFunded too.\n'
+    const result = withWords(text, 'labels', WORDS)
+    expect(result.text).toBe(
+      '---\ntype: Career\n---\n\n#> Projects\n\n## Current projects\n\n```yaml:labels\nsearch: "Search…"\nempty: "No \\"results\\""\n```\n\n---\n\n#### 2022\n\n### Time for sale\n\nFunded.\n\n#### 2018\n\n### Other hands\n\nFunded too.\n',
+    )
+    const content = read(result.text)
+    expect(content.data.labels).toEqual({ search: 'Search…', empty: 'No "results"' })
+    expect([content.pretitle, content.title]).toEqual(['Projects', 'Current projects'])
+    expect(content.items.map((item) => [item.pretitle, item.title, item.data])).toEqual([
+      ['2022', 'Time for sale', {}],
+      ['2018', 'Other hands', {}],
+    ])
+  })
+
   it('never inside a block of code, and keeps the file’s line endings', () => {
     const text = '# Setup\r\n\r\n```sh\r\n# not a heading\r\nnpm i\r\n```\r\n'
     const result = withWords(text, 'labels', WORDS)

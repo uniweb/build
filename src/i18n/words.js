@@ -229,8 +229,13 @@ export function withWords(text, key, words) {
     const out = [...head, ...pad(head), ...block, ...(rest.length && rest[0].trim() ? [''] : []), ...rest]
     return out.join(newline) + (ends || !rest.length ? newline : '')
   }
-  const headings = topLevelLines(tail).filter((i) => i >= bodyStart && /^\s{0,3}#{1,6}\s/.test(tail[i]))
-  for (const at of [tail.length, ...headings.reverse(), bodyStart]) {
+  const top = topLevelLines(tail).filter((i) => i >= bodyStart)
+  const headings = top.filter((i) => /^\s{0,3}#{1,6}\s/.test(tail[i]))
+  // A section whose items follow a thematic break (`---`) under its heading ends its own content
+  // just before that break: no heading marks the place.
+  const firstBreak = top.find((i) => /^\s{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(tail[i]))
+  const breaks = firstBreak === undefined ? [] : [firstBreak]
+  for (const at of [tail.length, ...breaks, ...headings.reverse(), bodyStart]) {
     const candidate = fits(insert(at))
     if (candidate) return candidate
   }
