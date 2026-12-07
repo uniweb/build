@@ -71,6 +71,7 @@ import {
   refusePageInFolderMode,
   folderModePageFiles,
   folderModeChildren,
+  strictListNames,
   rootOrderConfig,
   composeLocalizedRoute,
   isValidSlugSegment,
@@ -353,7 +354,7 @@ function mapSectionData(section) {
 }
 
 function buildPageData(config, ctx) {
-  const { slug, mode, isDynamic, paramName, isRoot, siteIndex, sourceLocale, translations, where, pageFields } =
+  const { slug, mode, isDynamic, paramName, isRoot, siteIndex, sourceLocale, translations, where, pageFields, unlisted } =
     ctx
   // The page `slug` is the localized route source — a `{lang: slug}` map (the
   // site-content Model declares it localized; greenlit 2026-06-13). The source
@@ -372,6 +373,10 @@ function buildPageData(config, ctx) {
   if (indexed) data.is_index = true
   setIf(data, 'hidden', config.hidden)
   const hideIn = normalizeHideIn(config)
+  // ⭐ A page its level's strict `pages:` list leaves out is out of every menu, as the build has it
+  // (`strictListNames`), and a published site and a clone know it by this. ⛔ Until 2026-12-06 the push
+  // sent the order alone, and a published site showed those pages in its menus.
+  if (unlisted && !hideIn.includes('*')) hideIn.push('*')
   if (hideIn.length) data.hide_in = hideIn
   // Agent-only content. Sent as authored — only the marked page carries it, and
   // the cascade to descendants is the CONSUMER's to compute (by route prefix, or
@@ -831,7 +836,7 @@ async function collectPageSectionsNested(pageDir, siteRoot, pageConfig, media = 
 // Each comes with the name a `pages:` list knows it by.
 async function folderModePageRecords(ctx, dirPath, orderConfig, isRoot) {
   const { siteRoot, siteIndex, sourceLocale, translations, pageFields } = ctx
-  const { files } = folderModePageFiles(await readdir(dirPath), orderConfig)
+  const { files, strict } = folderModePageFiles(await readdir(dirPath), orderConfig)
   const records = []
   for (const { file, name } of files) {
     const filePath = join(dirPath, file)
@@ -851,6 +856,7 @@ async function folderModePageRecords(ctx, dirPath, orderConfig, isRoot) {
       sourceLocale,
       translations,
       pageFields,
+      unlisted: strict ? !strict.has(name) : false,
     })
     const record = withIdentity(data.stable_id || name, data)
     // Its localized URL segments, as a folder's `slug:` gives them (`localizeRouteSlugs`).
@@ -870,6 +876,9 @@ async function walkPagesNested(ctx, dirPath, parentSlugPath, inheritedMode, pare
   const files = inheritedMode === 'pages' ? await folderModePageRecords(ctx, dirPath, parentConfig, isRoot) : []
   const made = []
   const folders = await orderedSubfolders(dirPath, inheritedMode, parentConfig, mounts, siteRoot)
+  // The names the level's strict `pages:` list gives, by the name it orders a page by (`f.name`): a
+  // parametric page's is its directory's, `[slug]`.
+  const listed = strictListNames(parentConfig)
   // A folder inside a `[...path]` folder can never be reached, and `[dir]` /
   // `[path]` would name a route variable — refused here as the collector refuses
   // them, so a site that cannot build cannot sync either (ruled 2026-09-11).
@@ -907,6 +916,7 @@ async function walkPagesNested(ctx, dirPath, parentSlugPath, inheritedMode, pare
       sourceLocale,
       translations,
       pageFields,
+      unlisted: listed ? !listed.has(f.name) : false,
     })
     // `$id` is the stableId when authored (rename-stable), else the slug (the
     // natural handle — spec default). The path is NEVER the identity.

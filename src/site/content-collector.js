@@ -833,10 +833,7 @@ export function folderModePageFiles(entries, orderConfig) {
   })
   const parsed = Array.isArray(orderConfig?.pages) ? parseWildcardArray(orderConfig.pages) : null
   if (!parsed || parsed.mode === 'all') return { files: items, strict: null }
-  return {
-    files: applyWildcardOrder(items, parsed),
-    strict: parsed.mode === 'strict' ? new Set(parsed.before.map(extractItemName).filter(Boolean)) : null
-  }
+  return { files: applyWildcardOrder(items, parsed), strict: strictListNames(orderConfig) }
 }
 
 /**
@@ -1075,6 +1072,21 @@ function parseWildcardArray(arr) {
 }
 
 /**
+ * The names a level's strict `pages:` list gives, or null when its list isn't strict. A list without
+ * `...` orders the pages it names and keeps every other page of the level routed and out of every
+ * menu (`hideIn: ['*']`). One rule for the build, which hides those pages (`hideWhatTheListLeavesOut`),
+ * the push, which sends them hidden (`uwx/site.js`), and the pull, which leaves that hiding to the
+ * list (`uwx/site-project.js::strictListPlan`).
+ *
+ * @param {{ pages?: Array }} [orderConfig] - the level's own config
+ * @returns {Set<string>|null}
+ */
+export function strictListNames(orderConfig) {
+  const parsed = Array.isArray(orderConfig?.pages) ? parseWildcardArray(orderConfig.pages) : null
+  return parsed?.mode === 'strict' ? new Set(parsed.before.map(extractItemName).filter(Boolean)) : null
+}
+
+/**
  * A mounted route's pages come from the mount, so a folder beside its local stub is never read. An
  * author's page simply isn't there, with no error, which is the worst way to learn it.
  */
@@ -1188,6 +1200,32 @@ function getDirectChildName(route, parentRoute) {
   const rest = route.slice(prefix.length)
   if (rest.includes('/')) return null
   return rest
+}
+
+/**
+ * The name a level's `pages:` list knows one of the level's pages by, from the route the build gave
+ * it: its segment, a homepage's from where it was found (`sourcePath`), and a parametric page's as its
+ * directory is named (`[slug]` for `:slug`), the name the list orders it by. Null for a page below the
+ * level. ⛔ Until 2026-12-06 a parametric page was matched by `:slug` here and by `[slug]` in the
+ * order, so listing it ordered it and still hid it; no menu shows a parametric page either way.
+ */
+function listedNameOf(page, parentRoute) {
+  const segment =
+    getDirectChildName(page.route, parentRoute) || (page.sourcePath ? getDirectChildName(page.sourcePath, parentRoute) : null)
+  if (!segment?.startsWith(':')) return segment
+  return segment === ':path*' ? '[...path]' : `[${segment.slice(1)}]`
+}
+
+/**
+ * Keep the pages a strict `pages:` list leaves out routed and out of every menu: the nav axis
+ * (`hideIn: ['*']`), not the reachability axis (`hidden`), which would drop them from the published
+ * output (`nav-visibility.js`). Only the level's own pages; `pages` may hold their descendants too.
+ */
+function hideWhatTheListLeavesOut(pages, listed, parentRoute) {
+  for (const page of pages) {
+    const name = listedNameOf(page, parentRoute)
+    if (name && !listed.has(name) && !page.hideIn?.includes('*')) page.hideIn = [...(page.hideIn || []), '*']
+  }
 }
 
 /**
@@ -2195,9 +2233,7 @@ async function collectPagesRecursive(dirPath, parentRoute, siteRoot, orderConfig
       pagesParsed,
       dirPath
     )
-    if (pagesParsed.mode === 'strict') {
-      strictPageNames = new Set(pagesParsed.before.map(extractItemName).filter(Boolean))
-    }
+    strictPageNames = strictListNames(orderConfig)
   } else {
     orderedFolders = pageFolders
   }
@@ -2341,19 +2377,8 @@ async function collectPagesRecursive(dirPath, parentRoute, siteRoot, orderConfig
       }
     }
 
-    // When pages: is strict (no '...'), suppress unlisted direct children from
-    // every nav area — but keep them ROUTED (strict is a nav filter, not a draft
-    // toggle). This is the nav axis (`hideIn: ['*']`), not the reachability axis
-    // (`hidden`), which would drop the page from the published output entirely.
-    if (strictPageNamesFM) {
-      for (const page of pages) {
-        const childName = getDirectChildName(page.route, parentRoute)
-          || (page.sourcePath ? getDirectChildName(page.sourcePath, parentRoute) : null)
-        if (childName && !strictPageNamesFM.has(childName) && !page.hideIn?.includes('*')) {
-          page.hideIn = [...(page.hideIn || []), '*']
-        }
-      }
-    }
+    // A strict `pages:` (no '...') keeps the pages it leaves out routed and out of every menu.
+    if (strictPageNamesFM) hideWhatTheListLeavesOut(pages, strictPageNamesFM, parentRoute)
 
     if (parentRoute === '/' && !isSiteRoot) notePagesOfHomepage(pages)
     return { pages, assetCollection, iconCollection, notFound }
@@ -2471,18 +2496,8 @@ async function collectPagesRecursive(dirPath, parentRoute, siteRoot, orderConfig
     }
   }
 
-  // When pages: is strict (no '...'), suppress unlisted direct children from every
-  // nav area but keep them ROUTED — the nav axis (`hideIn: ['*']`), not the
-  // reachability axis (`hidden`), which would drop them from the published output.
-  if (strictPageNames) {
-    for (const page of pages) {
-      const childName = getDirectChildName(page.route, parentRoute)
-        || (page.sourcePath ? getDirectChildName(page.sourcePath, parentRoute) : null)
-      if (childName && !strictPageNames.has(childName) && !page.hideIn?.includes('*')) {
-        page.hideIn = [...(page.hideIn || []), '*']
-      }
-    }
-  }
+  // A strict `pages:` (no '...') keeps the pages it leaves out routed and out of every menu.
+  if (strictPageNames) hideWhatTheListLeavesOut(pages, strictPageNames, parentRoute)
 
   if (parentRoute === '/' && !isSiteRoot) notePagesOfHomepage(pages)
   return { pages, assetCollection, iconCollection, notFound }

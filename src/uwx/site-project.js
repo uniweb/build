@@ -71,7 +71,8 @@ import { ATOMIC_PAGE_KEYS, isAtomicPageKey } from '../site/page-settings.js'
 import { isSectionKey } from '@uniweb/schemas/section'
 import { layoutAreaRoute, readLayoutFolderSync, DEFAULT_LAYOUT } from '../site/layout-folder.js'
 import { layoutNameKey } from '@uniweb/core/layout-name'
-import { orderFolders, rootOrderConfig, parseNumericPrefix, parseWildcardArray, composeLocalizedRoute, stripAtPrefix, compareFilenames, folderModePageFiles, folderModeChildren } from '../site/content-collector.js'
+import { orderFolders, rootOrderConfig, parseNumericPrefix, parseWildcardArray, composeLocalizedRoute, stripAtPrefix, compareFilenames, folderModePageFiles, folderModeChildren, strictListNames, extractItemName } from '../site/content-collector.js'
+import { normalizeHideIn } from '../site/nav-visibility.js'
 import { parseFrontmatter } from '../utils/frontmatter.js'
 
 // The pull-side identity index: a per-clone, GITIGNORED `uuid → relative path`
@@ -834,7 +835,7 @@ function changedSettings(existing, next) {
 // entry names the directory; its other locales are the page's `slug:` map.
 // Identity (the backend uuid) is NOT written here — it lives in the gitignored
 // `.uniweb/` index so authored files stay clean.
-function pageRecordToYml(record, sectionsArray, sourceLocale, existing = null, { isRoot = false, slug = null, filesGiveOrder = false, filesGiveTopOrder = false } = {}) {
+function pageRecordToYml(record, sectionsArray, sourceLocale, existing = null, { isRoot = false, slug = null, filesGiveOrder = false, filesGiveTopOrder = false, listHides = false } = {}) {
   const y = {}
   if (record.stable_id !== undefined) y.id = record.stable_id
   // The page's localized URL segments, when the site keeps them here (`pageSlugToYml`).
@@ -850,7 +851,13 @@ function pageRecordToYml(record, sectionsArray, sourceLocale, existing = null, {
   // where the author wrote it. ⛔ Until 2026-09-26 every pull added `index: true` to it, beside the site's.
   if (record.is_index && (!isRoot || existing?.index === true)) y.index = true
   if (record.hidden !== undefined) y.hidden = record.hidden
-  if (record.hide_in !== undefined) y.hideIn = record.hide_in
+  if (record.hide_in !== undefined) {
+    // The `*` a strict `pages:` list gives the page is the list's to say (`strictListPlan`), unless the
+    // author wrote it here too.
+    const own = listHides && !normalizeHideIn(existing ?? {}).includes('*')
+    const hideIn = own ? record.hide_in.filter((area) => area !== '*') : record.hide_in
+    if (!own || hideIn.length) y.hideIn = hideIn
+  }
   if (record.knowledge !== undefined) y.knowledge = record.knowledge
   // Wire snake_case → authored camelCase, the same crossing `hide_in` → `hideIn`
   // makes two lines up. ⛔ Both directions or neither: a page prop that pushes
@@ -1115,7 +1122,7 @@ function isEmptyPage(record, dir) {
 // gave a description, a label or a title of its own was held. Until 2026-11-04 a pull left every such
 // page alone, so an edit made to one in the app was undone by the next push. Returns whether it was
 // written.
-function writeMdPage({ record, place, route, ctx, report, pageContext, sourceLocale }) {
+function writeMdPage({ record, place, route, ctx, report, pageContext, sourceLocale, listHides = false }) {
   const own = parse(place.file).name
   const name = parseNumericPrefix(own).name || own
   const what = mdPageCannotHold(record, { name, sourceLocale })
@@ -1128,7 +1135,7 @@ function writeMdPage({ record, place, route, ctx, report, pageContext, sourceLoc
   const stableId = recordStableId(section) || name
   // A page renamed in the app moves its file, as a page folder moves (`placeByUuid`).
   placeByUuid(ctx, record.$uuid, place.file)
-  const page = atomicPageSettings(record, { name, sourceLocale, existing: readFrontmatterQuietly(place.file), canon: pageContext.route, ctx })
+  const page = atomicPageSettings(record, { name, sourceLocale, existing: readFrontmatterQuietly(place.file), canon: pageContext.route, ctx, listHides })
   sectionRecordToFile({
     page,
     filePath: place.file,
@@ -1163,9 +1170,9 @@ function writeMdPage({ record, place, route, ctx, report, pageContext, sourceLoc
  *
  * @returns {object}
  */
-function atomicPageSettings(record, { name, sourceLocale, existing, canon, ctx }) {
+function atomicPageSettings(record, { name, sourceLocale, existing, canon, ctx, listHides = false }) {
   const slug = pageSlugToYml(record, canon, existing, sourceLocale, ctx)
-  const yml = pageRecordToYml(record, null, sourceLocale, existing, { slug })
+  const yml = pageRecordToYml(record, null, sourceLocale, existing, { slug, listHides })
   const out = {}
   for (const key of ATOMIC_PAGE_KEYS) out[key] = yml[key]
   if (existing?.title === undefined && out.title === mdPageImpliedTitle(record, { name, sourceLocale })) out.title = undefined
@@ -1193,7 +1200,10 @@ export function pageDirName(record, sourceLocale) {
 // producer's slugPath, normalizeRouteForPath strips any leading slash on both).
 function writePagesTree(pages, pagesDir, sourceLocale, report, ctx, routePrefix = '', list = null, canonParent = '/', levelMode = 'sections') {
   let leftAlone = false
+  // What a strict `pages:` list keeps out of the menus stays the list's to say.
+  const plan = strictListPlan({ pages, list, ctx, routePrefix, levelMode, sourceLocale, homepage: routePrefix ? null : ctx.homepage })
   for (const record of pages || []) {
+    const listHides = plan?.out.has(record) ?? false
     const slug = unwrapLocalized(record.slug, sourceLocale) // localized {lang:value} → canonical
     const route = routePrefix ? `${routePrefix}/${slug}` : slug
     let place = placeOf(ctx, record, route, pagesDir, levelMode, sourceLocale)
@@ -1239,7 +1249,7 @@ function writePagesTree(pages, pagesDir, sourceLocale, report, ctx, routePrefix 
     const pageContext = { route: canon, id: record.stable_id }
 
     if (place.kind === 'md') {
-      if (!writeMdPage({ record, place, route, ctx, report, pageContext, sourceLocale })) leftAlone = true
+      if (!writeMdPage({ record, place, route, ctx, report, pageContext, sourceLocale, listHides })) leftAlone = true
       continue
     }
     const pageDir = place.dir
@@ -1275,7 +1285,7 @@ function writePagesTree(pages, pagesDir, sourceLocale, report, ctx, routePrefix 
       const config = mountRouteConfig(mount)
       const existing = config.read()
       const pageSlug = pageSlugToYml(record, canon, existing, sourceLocale, ctx)
-      const yml = pageRecordToYml(record, sectionsArray, sourceLocale, existing, { isRoot: true, slug: pageSlug, filesGiveOrder, filesGiveTopOrder })
+      const yml = pageRecordToYml(record, sectionsArray, sourceLocale, existing, { isRoot: true, slug: pageSlug, filesGiveOrder, filesGiveTopOrder, listHides })
       report.pages.push(...config.write(changedSettings(existing, yml)))
       // Its pages are the mounted folder's, read in the mode the route gives them.
       const list = { pages: config.read().pages, write: (next) => config.write({ pages: next }) }
@@ -1296,7 +1306,7 @@ function writePagesTree(pages, pagesDir, sourceLocale, report, ctx, routePrefix 
     // owns only PAGE_YML_MANAGED_KEYS.
     const existing = readAuthoredYaml(ymlPath)
     const pageSlug = pageSlugToYml(record, canon, existing, sourceLocale, ctx)
-    const yml = pageRecordToYml(record, sectionsArray, sourceLocale, existing, { isRoot: !routePrefix, slug: pageSlug, filesGiveOrder, filesGiveTopOrder })
+    const yml = pageRecordToYml(record, sectionsArray, sourceLocale, existing, { isRoot: !routePrefix, slug: pageSlug, filesGiveOrder, filesGiveTopOrder, listHides })
     // ⭐ A `page.yml` with nothing to say is not created: the build reads an empty one as none
     // (`content-collector.js::readFolderConfig`). ⛔ Until 2026-10-08 a pull wrote `{}` into every page
     // whose folder had none. An empty `folder.yml` is written only where its presence is what puts the
@@ -1313,8 +1323,14 @@ function writePagesTree(pages, pagesDir, sourceLocale, report, ctx, routePrefix 
     writePagesTree(record.$children || [], pageDir, sourceLocale, report, ctx, route, parentOrderList(ymlPath), canon, folderModeOf(pageDir, levelMode))
   }
   // A level holding a page left alone keeps the order its files give: reconciling it would write an
-  // `order:` into a page folder that does not exist, or rewrite a `pages:` list the author keeps.
-  if (!leftAlone) reconcileLevelOrder({ pages, pagesDir, sourceLocale, list, homepage: routePrefix ? null : ctx.homepage, ctx, levelMode })
+  // `order:` into a page folder that does not exist, or rewrite a `pages:` list the author keeps. A page
+  // the app shows still joins a strict list, which would otherwise keep it out of the menus.
+  if (leftAlone) {
+    if (plan?.joins.length) list.write([...list.pages, ...plan.joins])
+  } else if (plan?.fallback) list.write(['...', ...plan.all])
+  else if (plan) {
+    if (plan.changed) list.write(plan.names)
+  } else reconcileLevelOrder({ pages, pagesDir, sourceLocale, list, homepage: routePrefix ? null : ctx.homepage, ctx, levelMode })
 }
 
 // The items of a page and everything below it — its own, its sections', its pages' — by `$uuid`.
@@ -1551,6 +1567,77 @@ const isPlainRecord = (v) => v !== null && typeof v === 'object' && !Array.isArr
 const stableJson = (value) =>
   JSON.stringify(value, (_, v) => (isPlainRecord(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v))
 
+// ⭐ A STRICT `pages:` LIST KEEPS THE PAGES IT LEAVES OUT OUT OF THE MENUS, AND A PULL LEAVES IT THAT JOB.
+// A list without `...` orders the pages it names and keeps the level's other pages routed and out of
+// every menu (`strictListNames`), which a push sends as each such page's `hide_in: ['*']`. So a pull
+// writes that `*` into the config of no page the list leaves out, unless the author wrote it there too,
+// and names in the list what the files need to give the level as the app has it: a page the app shows,
+// one it made or showed again, and a page it hides that sits among the pages the list names, or out of
+// the order the files give the pages left out, which keeps its own `hideIn: ['*']`. A level the list
+// leaves as it is keeps its list as written. ⛔ Until 2026-12-06 a pull wrote that `*` into every page
+// the list left out, and a list it rewrote after an order changed in the app named every page, those
+// pages included.
+//
+// ⭐ At the root a strict list's first name is the homepage (`declaredHomepage`). Where the app has put
+// another page first, no strict list says the level: it opens with `...`, names every page, and each
+// page says its own hiding, as a list of any other kind does (`reconcileLevelOrder`).
+//
+// Null for a level with no strict list; else the pages whose `*` the list gives (`out`), the names a
+// page the app shows adds (`joins`), and the list to write: `names` when it `changed`, `all` when the
+// root takes the other form (`fallback`).
+function strictListPlan({ pages, list, ctx, routePrefix, levelMode, sourceLocale, homepage }) {
+  const listed = strictListNames(list)
+  if (!listed || !pages?.length) return null
+  const level = pages.map((record) => {
+    const slug = unwrapLocalized(record.slug, sourceLocale)
+    const place = ctx.files?.page(routePrefix ? `${routePrefix}/${slug}` : slug)
+    const found = place?.kind === 'md' || place?.kind === 'folder' ? place : null
+    // The name the list knows it by: a parametric page's is its directory's, `[slug]`.
+    const name = pageDirName(record, sourceLocale)
+    // ⭐ A page the list leaves out that the site shows, on a site no push has sent the list's hiding
+    // (`ctx.listsHide`): its stored page never had it, so it is the list's to hide, not a page the app
+    // showed. Read as the app's, the first pull of a site pushed before 2026-12-06 would name every such
+    // page in its list, and the published site would go on showing them.
+    const stale = !ctx.listsHide && found && !listed.has(name)
+    return { record, name, found, hidden: stale || normalizeHideIn({ hideIn: record.hide_in }).includes('*') }
+  })
+  const all = level.map((p) => p.name)
+  const joins = level.filter((p) => !p.hidden && !listed.has(p.name)).map((p) => p.name)
+  // The pages the list leaves out: the longest run at the end of the level that it already leaves out,
+  // hidden in the app, where the files have them (so their order is the files'), in that order.
+  const staysOut = (p) => p.hidden && !listed.has(p.name) && p.found
+  let start = level.length
+  while (start > 0 && staysOut(level[start - 1])) start--
+  while (start < level.length && !inFilesOrder(level.slice(start))) start++
+  const out = new Set(level.slice(start).map((p) => p.record))
+  const names = all.slice(0, start)
+  const raw = (list.pages || []).map(extractItemName).filter(Boolean)
+  const homeAfter = (given) => !homepage || !list.homepageAfter || list.homepageAfter(given) === homepage
+  // Every page left out: the list stays as written, so long as it still gives the homepage.
+  if (names.length === 0) return homeAfter(raw) ? { out, joins, changed: false } : { out: new Set(), joins, all, fallback: true }
+  if (!homeAfter(names)) return { out: new Set(), joins, all, fallback: true }
+  const had = raw.filter((name) => all.includes(name))
+  return { out, joins, names, changed: had.join('\n') !== names.join('\n') || !homeAfter(raw) }
+}
+
+// Whether the files give these pages, which a strict list leaves out, in this order: the `.md` pages
+// first, by file name (`folderModeChildren`), then the folders by `order:`, number and name (`orderFolders`).
+function inFilesOrder(run) {
+  const entry = ({ found }) => (found.kind === 'md' ? basename(found.file) : found.mount ? found.mount.segment : basename(found.dir))
+  const orderOf = ({ found }) => {
+    const config = found.mount
+      ? mountRouteConfig(found.mount).read()
+      : readAuthoredYaml(join(found.dir, 'page.yml')) ?? readAuthoredYaml(join(found.dir, 'folder.yml'))
+    return typeof config?.order === 'number' ? config.order : undefined
+  }
+  const md = run.filter((p) => p.found.kind === 'md').sort((a, b) => compareFilenames(entry(a), entry(b)))
+  const folders = orderFolders(
+    run.filter((p) => p.found.kind !== 'md').map((p) => ({ p, dirName: entry(p), order: orderOf(p) })),
+    null
+  ).map((f) => f.p)
+  return [...md, ...folders].every((p, i) => p === run[i])
+}
+
 // ⭐ A LEVEL'S ORDER IS THE BACKEND'S — the order the pulled document gives its pages, which is the
 // order a push read them in, or the one the app set since. A level whose own config already gives it
 // is left as it is; otherwise it is said the way the level says it: its `pages:` list, in that order,
@@ -1650,6 +1737,9 @@ function rootOrderList(siteRoot, pagesDir) {
   return {
     pages,
     homepage,
+    // The homepage the files give once a strict list names `names` (`rootOrderConfig`): its first, unless
+    // the list is the pages directory's own and the site names one with `index:`.
+    homepageAfter: (names) => (inSite || !site.index ? names[0] : site.index),
     write: (next) => (inSite || !dirConfig ? writeSiteConfig(siteRoot, { pages: next }) : writeMergedYaml(dirConfig, { pages: next }, ['pages'])),
   }
 }
@@ -2065,6 +2155,12 @@ export function siteContentDocumentToProject({ document, siteRoot, backend = nul
   // after the pull had merged the pulled document's in, so a page the app moved had both routes, and
   // the one kept was whichever sorted last: a held page's files were pruned from where they were.
   const items = priorItems ?? (backend ? readBackendState(siteRoot, backend).items : null)
+  // ⭐ Whether the site on this backend holds the hiding the project's strict `pages:` lists give, as
+  // the first push that sent it recorded in `sync.json` (`strictListsHide`, `cli/src/backend/site-sync.js`),
+  // which a teammate's copy gets with the rest of the file: only then is a page such a list leaves out
+  // that the site shows one the app showed (`strictListPlan`). With no backend named, the document is
+  // read as one pushed so.
+  ctx.listsHide = backend ? readBackendState(siteRoot, backend).strictListsHide === true : true
   ctx.seen = seenPageRoutes(items)
   ctx.itemRoutes = itemRoutesOf(items)
   ctx.kept = new Set()
