@@ -222,16 +222,18 @@ export async function extractManifest(siteRoot, siteContent, options = {}) {
 export async function extractRecordManifest(siteRoot, options = {}) {
   const { localesDir = DEFAULTS.localesDir, dryRun = false } = options
 
-  // Extract translatable content from collections
+  // The records' strings, compiled from their files (`extractRecordContent`)
   const manifest = await extractRecordContent(siteRoot)
 
-  // Ensure collections locales directory exists
   const recordLocalesDir = join(siteRoot, localesDir, RECORD_LOCALES_DIR)
-  if (!existsSync(recordLocalesDir)) {
+  const manifestPath = join(recordLocalesDir, 'manifest.json')
+  // A site with no record strings and no manifest yet gets none: nothing to translate, nothing to update.
+  const nothing = Object.keys(manifest.units).length === 0 && !existsSync(manifestPath)
+  if (nothing) return { manifest, report: null }
+
+  if (!dryRun && !existsSync(recordLocalesDir)) {
     await mkdir(recordLocalesDir, { recursive: true })
   }
-
-  const manifestPath = join(recordLocalesDir, 'manifest.json')
 
   // Load previous manifest for comparison
   let previousManifest = null

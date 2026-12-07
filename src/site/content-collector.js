@@ -23,7 +23,7 @@
 
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { overlayProblems } from './background-check.js'
-import { resolveQueriesConfig, toConfigQueries, dataKeyTyping, foundationSections } from './queries-config.js'
+import { siteQueries, foundationSections } from './queries-config.js'
 import { isSectionKey } from '@uniweb/schemas/section'
 import { parseNumericPrefix, compareByNumericPrefix } from '../utils/numeric-prefix.js'
 import { isMarkdownFile, isIgnoredFolder } from '../utils/content-files.js'
@@ -2762,10 +2762,7 @@ export async function collectSiteContent(sitePath, options = {}) {
   //
   // ⭐ A query a data key types carries the type, as a push names it (`dataKeyTyping`), so a key
   // typed `@/post` fills from `articles:` on a static site as it does on a hosted one.
-  const { declarations } = await resolveQueriesConfig(sitePath, { siteYml: siteConfig })
-  const nameDefaulted = Object.values(declarations).some((d) => d?.schemaExplicit === false)
-  const typing = nameDefaulted ? await dataKeyTyping(sitePath, declarations, { siteYml: siteConfig }) : null
-  const byQuery = toConfigQueries(declarations, typing)
+  const byQuery = await siteQueries(sitePath, { siteYml: siteConfig })
   if (byQuery) siteConfig.queries = byQuery
 
   // Record the RESOLVED base (--base > UNIWEB_BASE > site.yml::base) on the

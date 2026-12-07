@@ -1576,6 +1576,33 @@ async function unclaimedQueries(dataDir, claimed) {
 }
 
 /**
+ * What a query's compiled records deliver (`processQueries`): the list, each record's brief, and
+ * each record whole, as stored, by its `$name`. `writeQueryFiles` writes them as files, and a
+ * command that reads the records with no build, as `uniweb i18n extract` does, takes them from here,
+ * so the two can't differ.
+ *
+ * @param {Array} items - one query's records, as `processQueries` returns them
+ * @returns {{ list: Array, wholes: Map<string, Object> }}
+ */
+export function queryPayloads(items) {
+  const list = []
+  const wholes = new Map()
+  for (const item of items || []) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      list.push(item)
+      continue
+    }
+    list.push({ ...(item[BRIEF_RECORD] ?? item) })
+    const handle = item.$name
+    if (handle === undefined || handle === null || handle === '') continue
+    // The record's own file answers it whole, so it holds no branch (the list does, for `scope`).
+    const { [BRANCH_KEY]: _branch, ...own } = item
+    wholes.set(String(handle), item[WHOLE_RECORD] ?? own)
+  }
+  return { list, wholes }
+}
+
+/**
  * Write each query's records to JSON files in public/data/, and remove those of a query the site
  * no longer declares (`retireRemovedQueries`).
  *
@@ -1609,22 +1636,15 @@ export async function writeQueryFiles(siteDir, byQuery, queriesConfig = null) {
     // the brief's fields at the top beside the other sections' names.
     const recordsDir = join(dataDir, name)
     await mkdir(recordsDir, { recursive: true })
+    const { list, wholes } = queryPayloads(items)
     const written = new Set()
-    for (const item of items) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
-      const handle = item.$name
-      if (handle === undefined || handle === null || handle === '') continue
+    for (const [handle, whole] of wholes) {
       const filename = `${handle}.json`
-      // The record's own file answers it whole, so it holds no branch (the list does, for `scope`).
-      const { [BRANCH_KEY]: _branch, ...own } = item
-      await writeFile(join(recordsDir, filename), JSON.stringify(item[WHOLE_RECORD] ?? own, null, 2))
+      await writeFile(join(recordsDir, filename), JSON.stringify(whole, null, 2))
       written.add(filename)
     }
     const pruned = await pruneOrphanedRecords(dataDir, name, written)
 
-    const list = items.map((item) =>
-      item && typeof item === 'object' && !Array.isArray(item) ? { ...(item[BRIEF_RECORD] ?? item) } : item
-    )
     const cascadePath = join(dataDir, `${name}.json`)
     await writeFile(cascadePath, JSON.stringify(list, null, 2))
     console.log(

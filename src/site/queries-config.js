@@ -354,6 +354,25 @@ export function toConfigQueries(declarations, typing = null) {
 }
 
 /**
+ * The site's queries as its payload carries them (`config.queries`): every declaration
+ * (`resolveQueriesConfig`), a name-defaulted one typed by the data key of its name
+ * (`dataKeyTyping`). One answer for the collector, which puts it in the payload, and for a command
+ * that compiles the site's records with no build, as `uniweb i18n extract` does.
+ *
+ * @param {string} siteRoot
+ * @param {object} [opts]
+ * @param {object} [opts.siteYml] - an already-read site.yml
+ * @returns {Promise<object|undefined>} undefined for a site with no queries (`toConfigQueries`)
+ */
+export async function siteQueries(siteRoot, opts = {}) {
+  const siteYml = opts.siteYml || (await readYamlFile(join(siteRoot, 'site.yml')))
+  const { declarations } = await resolveQueriesConfig(siteRoot, { siteYml })
+  const nameDefaulted = Object.values(declarations).some((d) => d?.schemaExplicit === false)
+  const typing = nameDefaulted ? await dataKeyTyping(siteRoot, declarations, { siteYml }) : null
+  return toConfigQueries(declarations, typing)
+}
+
+/**
  * ⭐ THE TYPE A DATA KEY GIVES A NAME — `@/articles` → `@/post` (ruled 2026-09-25 [Diego];
  * `uwx/data-key-types.js`), decided for the static build as a push decides it
  * (`uwx/records.js::typedFor`), so both lanes give a query one schema.

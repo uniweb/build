@@ -23,14 +23,14 @@ import { markdownToProseMirror } from '@uniweb/content-reader'
 import { proseMirrorToMarkdown } from '@uniweb/content-writer'
 import { computeHash } from './hash.js'
 import { loadFreeformRecord } from './freeform.js'
-import { resolveQueriesConfig, resolveRecordSchemas, foundationSchemaJson } from '../site/queries-config.js'
+import { resolveQueriesConfig, resolveRecordSchemas, foundationSchemaJson, siteQueries } from '../site/queries-config.js'
 import { dataKeyTypes, keyOfDefaultRef } from '../uwx/data-key-types.js'
 import { toDataSchemaDeclaration, isProseMirrorField } from '../uwx/data-schema.js'
 import { eachModelField, eachSectionField, isRecordSystemField, isPlainObject } from './model-fields.js'
 import { toDeliveredRecord, contentBodyField, misplacedFields, mergedFromStored, storedFromMerged } from '@uniweb/schemas/conform'
 import { resolveDocForLocale } from './merge.js'
 import { extractUnitsFromDoc } from './extract.js'
-import { flatFormRefusal, extractExcerpt } from '../site/query-processor.js'
+import { flatFormRefusal, extractExcerpt, processQueries, queryPayloads } from '../site/query-processor.js'
 import { poolDirsForSchema, schemaForPoolDirs, readEntityPool, groupPoolBySchema } from '../site/entity-pool.js'
 import { readRecordsConfig, resolveFolder } from '../site/records-config.js'
 import { labelIn } from '../site/entry-label.js'
@@ -521,63 +521,52 @@ async function readSiteYml(siteRoot) {
 
 
 /**
- * Extract translatable content from all collections
+ * Extract the translatable strings of the site's records, keyed by the record (`recordQueries`).
+ *
+ * ⭐ FROM THE RECORDS AS THEIR FILES SAY NOW, compiled as a build compiles them (`compiledRecords`),
+ * with no build. ⛔ Until 2026-12-07 this read what the last build left in `public/data/`, so a
+ * record edited since was extracted as it was, and reported unchanged, and a site that hadn't been
+ * built, a fresh clone among them (`public/data/` is ignored), had no records to extract.
+ *
  * @param {string} siteRoot - Site root directory
- * @param {Object} options - Options
+ * @param {Object} [options]
+ * @param {Map<string, { list: Object[], wholes: Object[] }>} [options.compiled] - each query's
+ *   compiled records, its list and each record whole as stored, as a build's files hold them; by
+ *   default compiled from the site's records
  * @returns {Promise<Object>} Manifest with translation units
  */
 export async function extractRecordContent(siteRoot, options = {}) {
-  const dataDir = join(siteRoot, 'public', DATA_DIR)
-
-  if (!existsSync(dataDir)) {
-    return { version: '1.0', units: {} }
-  }
-
+  const compiled = options.compiled ?? (await compiledRecords(siteRoot))
   const units = {}
   const { poolDirs, schemas: dataSchemas, models, excerpts } = await recordQueries(siteRoot)
 
-  let files
-  try {
-    files = await readdir(dataDir)
-  } catch {
-    return { version: '1.0', units: {} }
-  }
-
-  const jsonFiles = files.filter(f => f.endsWith('.json'))
-
-  for (const file of jsonFiles) {
-    const queryName = file.replace('.json', '')
-    const filePath = join(dataDir, file)
-
-    try {
-      const raw = await readFile(filePath, 'utf-8')
-      const items = JSON.parse(raw)
-
-      if (!Array.isArray(items)) continue
-
-      const recordDir = poolDirs.get(queryName) ?? queryName
-      const model = models.get(queryName) ?? null
-      // ⭐ AND THE QUERY'S PER-RECORD FILES. A query with `deferred:` fields writes each
-      // record whole beside its lean list, and a deferred field is exactly what the list
-      // does not hold. ⛔ Until 2026-09-14 only the list was read, so a deferred body —
-      // one derived from a schema's brief included — never reached the manifest.
-      const wholes = await wholeRecords(dataDir, queryName, dataSchemas.get(queryName) ?? null)
-      const extract = (item) => {
-        const whole = wholes.get(recordHandle(item))
-        const skip = derivesExcerpt(item, whole, dataSchemas.get(queryName), excerpts.get(queryName)) ? EXCERPT : null
-        if (model) {
-          extractByModel(item, model, { record: `${recordDir}/${recordHandle(item)}` }, units, skip)
-        } else {
-          extractHeuristic(item, recordDir, units, skip)
-        }
-      }
-
-      for (const item of items) extract(item)
-      for (const item of wholes.values()) extract(item)
-    } catch (err) {
-      // Skip files that can't be parsed
-      console.warn(`[i18n] Skipping ${file}: ${err.message}`)
+  // In the order a build's files are read in, by name, so a manifest written again from the same
+  // records reads the same.
+  for (const [queryName, { list, wholes: stored }] of [...compiled].sort(([a], [b]) => byFileName(a, b))) {
+    const recordDir = poolDirs.get(queryName) ?? queryName
+    const model = models.get(queryName) ?? null
+    const dataSchema = dataSchemas.get(queryName) ?? null
+    // ⭐ AND EACH RECORD WHOLE. The list holds each record's brief, and a field outside the brief
+    // is exactly what the list does not hold. ⛔ Until 2026-09-14 only the list was read, so such a
+    // field never reached the manifest. A whole record is stored a key per section, and read here
+    // as the merged view, with its brief's fields at the top (`mergedFromStored`).
+    const wholes = new Map()
+    for (const record of stored) {
+      const merged = dataSchema && isPlainObject(record) ? mergedFromStored(dataSchema, record) : record
+      if (isPlainObject(merged)) wholes.set(recordHandle(merged), merged)
     }
+    const extract = (item) => {
+      const whole = wholes.get(recordHandle(item))
+      const skip = derivesExcerpt(item, whole, dataSchema, excerpts.get(queryName)) ? EXCERPT : null
+      if (model) {
+        extractByModel(item, model, { record: `${recordDir}/${recordHandle(item)}` }, units, skip)
+      } else {
+        extractHeuristic(item, recordDir, units, skip)
+      }
+    }
+
+    for (const item of list) if (isPlainObject(item)) extract(item)
+    for (const item of wholes.values()) extract(item)
   }
 
   return {
@@ -585,6 +574,41 @@ export async function extractRecordContent(siteRoot, options = {}) {
     extracted: new Date().toISOString(),
     units
   }
+}
+
+/** Two names in the order of the files a build names for them, `<name>.json`. */
+function byFileName(a, b) {
+  const x = `${a}.json`
+  const y = `${b}.json`
+  return x < y ? -1 : x > y ? 1 : 0
+}
+
+/**
+ * The site's records compiled as a build compiles them, without writing a query file: each query's
+ * list and its records whole (`queryPayloads`), as JSON holds them, which is how a build's files
+ * hold them. Drafts are kept, since a draft is translated before it is published, as a hidden
+ * page is; and a record's files are published to `public/records/`, as `uniweb validate` and a
+ * build publish them.
+ *
+ * @param {string} siteRoot
+ * @returns {Promise<Map<string, { list: Object[], wholes: Object[] }>>}
+ */
+async function compiledRecords(siteRoot) {
+  const siteYml = await readSiteYml(siteRoot)
+  const queries = await siteQueries(siteRoot, { siteYml })
+  const basePath = typeof siteYml.base === 'string' ? siteYml.base : '/'
+  const byQuery = await processQueries(siteRoot, queries || {}, undefined, basePath, {
+    locale: resolveDefaultLocale(siteYml) ?? null,
+    includeDrafts: true,
+    noteUnsendable: false,
+  })
+  const compiled = new Map()
+  for (const [name, items] of Object.entries(byQuery || {})) {
+    const { list, wholes } = queryPayloads(items)
+    const files = [...wholes].sort(([a], [b]) => byFileName(a, b)).map(([, whole]) => whole)
+    compiled.set(name, JSON.parse(JSON.stringify({ list, wholes: files })))
+  }
+  return compiled
 }
 
 /**

@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { markdownToProseMirror } from '@uniweb/content-reader'
 import { extractRecordContent, buildLocalizedRecords } from '../../src/i18n/records.js'
 import { computeHash } from '../../src/i18n/hash.js'
+import { compiledFiles } from './compiled-files.js'
 
 let ROOT
 beforeEach(() => { ROOT = mkdtempSync(join(tmpdir(), 'record-rules-')) })
@@ -39,7 +40,7 @@ describe('a record’s rich text', () => {
     w('public/data/notes.json', [{ slug: 'a', title: 'A', content }])
     w('locales/records/es.json', { [computeHash('Read this now.')]: 'Lee [esto](/x) **ahora**.' })
 
-    const manifest = await extractRecordContent(ROOT)
+    const manifest = await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })
     expect(Object.values(manifest.units).map((u) => u.source)).toContain('Read this now.')
 
     const outputs = await buildLocalizedRecords(ROOT, { locales: ['es'] })
@@ -64,7 +65,7 @@ describe('a record’s data schema decides what is prose', () => {
 
   it('⭐ a `translatable: false` field is neither extracted nor translated', async () => {
     site()
-    const sources = Object.values((await extractRecordContent(ROOT)).units).map((u) => u.source)
+    const sources = Object.values((await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })).units).map((u) => u.source)
     expect(sources).toContain('Hello')
     expect(sources).not.toContain('research')
 
@@ -88,7 +89,7 @@ describe('a record’s data schema decides what is prose', () => {
     w('fdn/schemas/member.yml', 'name: member\nfields:\n  name: { type: string, translatable: false }\n  role: { type: string }\n')
     w('fdn/dist/meta/schema.json', { _self: { name: '@acme/fnd' }, Team: { data: { team: '@/member' } } })
 
-    const sources = Object.values((await extractRecordContent(ROOT)).units).map((u) => u.source)
+    const sources = Object.values((await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })).units).map((u) => u.source)
     expect(sources).toEqual(['Director'])
 
     const outputs = await buildLocalizedRecords(ROOT, { locales: ['es'] })
@@ -154,7 +155,7 @@ sections:
   // brief was walked as the referencing record's own text.
   it('⭐ a `multi` section’s enum is not prose; a reference’s brief makes no units of its own', async () => {
     site()
-    const units = Object.values((await extractRecordContent(ROOT)).units)
+    const units = Object.values((await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })).units)
     const sources = units.map((u) => u.source).sort()
     expect(sources).toEqual(['Polidori', 'Printed in a magazine', 'The Vampyre', 'Wrote it in a week'])
     expect(units.find((u) => u.source === 'The Vampyre').contexts).toEqual([{ record: 'book/the-vampyre' }])
@@ -197,7 +198,7 @@ sections:
     w('public/data/posts/flood.json', { $name: 'flood', brief: { title: 'Flood' }, content: { body: 'The river rose in *the* night.' } })
     w('locales/records/es.json', translations)
 
-    const sources = Object.values((await extractRecordContent(ROOT)).units).map((u) => u.source).sort()
+    const sources = Object.values((await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })).units).map((u) => u.source).sort()
     expect(sources).toEqual(['Flood', 'The river rose in *the* night.'])
 
     const outputs = await buildLocalizedRecords(ROOT, { locales: ['es'] })
@@ -223,7 +224,7 @@ sections:
       [computeHash('Written by hand.')]: 'Escrito a mano.',
     })
 
-    const sources = Object.values((await extractRecordContent(ROOT)).units).map((u) => u.source).sort()
+    const sources = Object.values((await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })).units).map((u) => u.source).sort()
     expect(sources).toEqual(['Everyone was safe.', 'Flood', 'The river rose.', 'Written by hand.'])
 
     const outputs = await buildLocalizedRecords(ROOT, { locales: ['es'] })

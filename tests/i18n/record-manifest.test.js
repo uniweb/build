@@ -18,6 +18,7 @@ import {
   buildLocalizedRecords,
   translateRecordData,
 } from '../../src/i18n/records.js'
+import { compiledFiles } from './compiled-files.js'
 
 let ROOT
 const w = (rel, body) => {
@@ -41,7 +42,7 @@ afterEach(() => rmSync(ROOT, { recursive: true, force: true }))
 describe('the manifest is keyed by the record', () => {
   it('contexts carry the record identity, not a query name', async () => {
     site()
-    const manifest = await extractRecordContent(ROOT)
+    const manifest = await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })
     const unit = Object.values(manifest.units).find((u) => u.source === 'Hello there')
     expect(unit).toBeTruthy()
     expect(unit.contexts).toEqual([{ record: 'article/hello' }])
@@ -55,7 +56,7 @@ describe('the manifest is keyed by the record', () => {
   // translate twice and can find neither of from the other.
   it('two queries over one schema produce ONE context, not two', async () => {
     site()
-    const manifest = await extractRecordContent(ROOT)
+    const manifest = await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })
     const unit = Object.values(manifest.units).find((u) => u.source === 'Hello there')
     expect(unit.contexts).toHaveLength(1)
   })
@@ -66,7 +67,7 @@ describe('the manifest is keyed by the record', () => {
     w('records/std/person/ada.md', '---\nname: Ada Lovelace\n---\n')
     w('public/data/people.json', [{ slug: 'ada', name: 'Ada Lovelace' }])
 
-    const manifest = await extractRecordContent(ROOT)
+    const manifest = await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })
     const unit = Object.values(manifest.units).find((u) => u.source === 'Ada Lovelace')
     expect(unit.contexts).toEqual([{ record: 'std/person/ada' }])
   })
@@ -76,7 +77,7 @@ describe('the manifest is keyed by the record', () => {
   // right reason and all of them for the wrong one.
   it('CONTROL — extraction really produced units', async () => {
     site()
-    const manifest = await extractRecordContent(ROOT)
+    const manifest = await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })
     expect(Object.keys(manifest.units).length).toBeGreaterThan(0)
   })
 })
@@ -84,7 +85,7 @@ describe('the manifest is keyed by the record', () => {
 describe('extract → translate agree on the key', () => {
   it('a translation written against the manifest actually lands', async () => {
     site()
-    const manifest = await extractRecordContent(ROOT)
+    const manifest = await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })
     const [hash] = Object.entries(manifest.units).find(([, u]) => u.source === 'Hello there')
 
     // The locale file the author would write, keyed by the manifest's own hash.
@@ -100,7 +101,7 @@ describe('extract → translate agree on the key', () => {
 
   it('the manifest lives at locales/records/, not locales/collections/', async () => {
     site()
-    const manifest = await extractRecordContent(ROOT)
+    const manifest = await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })
     const [hash] = Object.entries(manifest.units).find(([, u]) => u.source === 'Hello there')
     w('locales/records/es.json', { [hash]: 'Hola' })
     // a file at the OLD path is not consulted
@@ -152,7 +153,7 @@ describe('free-form and hash-based record translation agree on the record, in de
     site()
     w('public/data/recent.json', [{ slug: 'hello', title: 'Hello there' }, { slug: 'world', title: 'World news' }])
     w('locales/freeform/es/records/article/hello.md', '---\ntitle: Hola (libre)\n---\n\nCuerpo libre.\n')
-    const manifest = await extractRecordContent(ROOT)
+    const manifest = await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })
     const hashOf = (source) => Object.entries(manifest.units).find(([, u]) => u.source === source)[0]
     // An override keyed by the RECORD (`article/world`), which the default must not win over
     return { [hashOf('World news')]: { default: 'Noticias', overrides: { 'article/world': 'Noticias del mundo' } } }
@@ -202,7 +203,7 @@ describe('system fields are never extracted, nor translated', () => {
     w('public/data/recent.json', [
       { slug: 'hello-post', $name: 'hello-post', $branch: 'archive', title: 'Hello there', credit: { $id: 'credit-1', label: 'Photo by Ada' } },
     ])
-    const sources = units(await extractRecordContent(ROOT))
+    const sources = units(await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) }))
     expect(sources).not.toContain('hello-post')
     expect(sources).not.toContain('archive')
     expect(sources).not.toContain('credit-1')
@@ -213,14 +214,14 @@ describe('system fields are never extracted, nor translated', () => {
   it('an authored top-level `path` is the record\'s own data, and translated like any other', async () => {
     site()
     w('public/data/recent.json', [{ $name: 'hello-post', title: 'Hello there', path: 'Along the river' }])
-    expect(units(await extractRecordContent(ROOT))).toEqual(expect.arrayContaining(['Hello there', 'Along the river']))
+    expect(units(await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) }))).toEqual(expect.arrayContaining(['Hello there', 'Along the river']))
   })
 
   it('schema-guided: a schema that declares `slug` a plain string does not make the handle prose', async () => {
     // `events` resolves `@uniweb/schemas`' flat `event` schema, whose `slug` is `type: string`
     w('site.yml', 'name: T\n')
     w('public/data/events.json', [{ slug: 'launch-day', $name: 'launch-day', $branch: 'archive', title: 'Launch Day' }])
-    const sources = units(await extractRecordContent(ROOT))
+    const sources = units(await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) }))
     expect(sources).not.toContain('launch-day')
     expect(sources).not.toContain('archive')
     expect(sources).toContain('Launch Day')
@@ -231,7 +232,7 @@ describe('system fields are never extracted, nor translated', () => {
     w('queries.yml', "recent:\n  schema: '@/article'\n")
     w('public/data/recent.json', [{ slug: 'welcome', $name: 'welcome', $branch: 'welcome', title: 'welcome' }])
     w('public/data/events.json', [{ slug: 'welcome', $name: 'welcome', title: 'welcome' }])
-    const manifest = await extractRecordContent(ROOT)
+    const manifest = await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })
     const [hash] = Object.entries(manifest.units).find(([, u]) => u.source === 'welcome')
     w('locales/records/es.json', { [hash]: 'bienvenida' })
 
