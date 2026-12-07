@@ -176,6 +176,16 @@ export function translationContext(section, pageRoute, exclude = null) {
 }
 
 /**
+ * A place a string is shown in, as a key: `<route>:<section>`. One per entry of a unit's
+ * `contexts`, and how a section translated whole is matched to them (`freeform.js::freeformSourceIndex`).
+ *
+ * @param {{ page: string, section: string }} context
+ */
+export function placeKey(context) {
+  return `${context.page}:${context.section}`
+}
+
+/**
  * Where a page's own words are translated — its title, label, description and keywords:
  * `<route>:_meta`, the place an override for them names (`translationContext`).
  *
@@ -603,10 +613,8 @@ function addUnit(units, source, field, context, markup = null) {
     if ((markup || null) !== (units[hash].markup || null)) units[hash].markupVaries = true
     if (markup && !units[hash].markup) units[hash].markup = markup
     const existingContexts = units[hash].contexts
-    const contextKey = `${context.page}:${context.section}`
-    const exists = existingContexts.some(
-      c => `${c.page}:${c.section}` === contextKey
-    )
+    const contextKey = placeKey(context)
+    const exists = existingContexts.some(c => placeKey(c) === contextKey)
     if (!exists) {
       existingContexts.push({ ...context })
     }

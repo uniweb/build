@@ -42,7 +42,8 @@ import {
   buildFreeformPath,
   freeformPathsFor,
   freeformSourceIndex,
-  buildFreeformRecordPath
+  buildFreeformRecordPath,
+  inPlacesReplaced
 } from './freeform.js'
 import {
   computeSourceHash,
@@ -281,7 +282,12 @@ function entryWords(entry) {
 export async function getTranslationStatus(siteRoot, options = {}) {
   const {
     localesDir = DEFAULTS.localesDir,
-    locales = []
+    locales = [],
+    // ⭐ Each language's places translated whole (`<route>:<section>`, `freeformSourceIndex`'s
+    // `places`): a string shown only there is never shown in that language, so it is counted
+    // neither missing nor translated. ⛔ Until 2026-12-07 it was missing, and `--missing` sent a
+    // translator to it.
+    replaced = null
   } = options
 
   const localesPath = join(siteRoot, localesDir)
@@ -300,12 +306,16 @@ export async function getTranslationStatus(siteRoot, options = {}) {
 
   for (const locale of locales) {
     const localePath = join(localesPath, `${locale}.json`)
+    const shown = Object.entries(manifest.units).filter(([, unit]) => !inPlacesReplaced(unit, replaced?.[locale]))
+    const replacedCount = totalUnits - shown.length
+    const total = shown.length
 
     if (!existsSync(localePath)) {
       status[locale] = {
         exists: false,
         translated: 0,
-        missing: totalUnits,
+        missing: total,
+        ...(replacedCount ? { replaced: replacedCount, total } : {}),
         coverage: 0
       }
       continue
@@ -320,7 +330,7 @@ export async function getTranslationStatus(siteRoot, options = {}) {
     let outdated = 0
     let unchanged = 0
 
-    for (const [hash, unit] of Object.entries(manifest.units)) {
+    for (const [hash, unit] of shown) {
       // An entry flagged `outdated` still renders, and is not this text's translation.
       if (Object.keys(standingFlags(translations[hash], translations, locale, kept)).length) {
         outdated++
@@ -342,7 +352,8 @@ export async function getTranslationStatus(siteRoot, options = {}) {
       missing,
       ...(outdated ? { outdated } : {}),
       ...(unchanged ? { unchanged } : {}),
-      coverage: totalUnits > 0 ? Math.round((translated / totalUnits) * 100) : 100
+      ...(replacedCount ? { replaced: replacedCount, total } : {}),
+      coverage: total > 0 ? Math.round((translated / total) * 100) : 100
     }
   }
 
@@ -704,7 +715,7 @@ export function formatTranslationStatus(status) {
       lines.push(`  ${locale}: No translation file`)
     } else {
       const bar = createProgressBar(info.coverage, 20)
-      lines.push(`  ${locale}: ${bar} ${info.coverage}% (${info.translated}/${status.totalUnits})`)
+      lines.push(`  ${locale}: ${bar} ${info.coverage}% (${info.translated}/${info.total ?? status.totalUnits})`)
       if (info.missing > 0) {
         lines.push(`       ${info.missing} strings missing`)
       }
@@ -713,6 +724,9 @@ export function formatTranslationStatus(status) {
       }
       if (info.unchanged > 0) {
         lines.push(`       ${info.unchanged} the same as the source: what \`uniweb i18n init\` wrote, or words that stay the same in ${locale}`)
+      }
+      if (info.replaced > 0) {
+        lines.push(`       ${info.replaced} not counted: shown only in sections a free-form translation replaces`)
       }
     }
   }

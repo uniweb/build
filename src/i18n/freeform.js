@@ -28,6 +28,7 @@ import { computeSourceHash } from './freeform-manifest.js'
 import { layoutAreaRoute } from '../site/layout-folder.js'
 import { warnOutsideVocabulary } from '../site/vocabulary-warnings.js'
 import { markdownToProseMirror } from '@uniweb/content-reader'
+import { placeKey, translationContext } from './extract.js'
 
 /** Report what a translation's markdown could not honour, naming the file. */
 function warnFor(filePath) {
@@ -335,6 +336,9 @@ function freeformSections(siteContent) {
  *     (`freeformPathsFor`), for every section it translates;
  *   - `sourceHashes` — the hash of the source a translation at each of those paths
  *     translates, which a recorded hash is compared with;
+ *   - `places` — the place each of those paths translates, as a string's `contexts` name it
+ *     (`extract.js::placeKey`): a section translated whole shows none of its strings in that
+ *     language, so they are neither missing there nor translated (`inPlacesReplaced`);
  *   - `canJudge(path)` — whether this content can say a translation at `path` is
  *     orphaned. ⛔ Only a page section's (`pages/…`, `page-ids/…`), and not one for a page
  *     whose sections the content does not carry — as a prerendered site's split
@@ -350,14 +354,17 @@ function freeformSections(siteContent) {
  * orphaned (a warning only — it deletes nothing).
  *
  * @param {Object} siteContent - collected site content
- * @returns {{ validPaths: Set<string>, sourceHashes: Object<string, string>, canJudge: (path: string) => boolean }}
+ * @returns {{ validPaths: Set<string>, sourceHashes: Object<string, string>, places: Object<string, string>,
+ *   canJudge: (path: string) => boolean }}
  */
 export function freeformSourceIndex(siteContent) {
   const validPaths = new Set()
   const sourceHashes = {}
+  const places = {}
   for (const { section, page } of freeformSections(siteContent)) {
     for (const path of freeformPathsFor(section, page)) {
       validPaths.add(path)
+      places[path] = placeKey(translationContext(section, page?.route || '/'))
       if (section.content) sourceHashes[path] = computeSourceHash(section.content)
     }
   }
@@ -374,7 +381,20 @@ export function freeformSourceIndex(siteContent) {
     (path.startsWith('pages/') || path.startsWith('page-ids/')) &&
     !unseen.has(dirname(path))
 
-  return { validPaths, sourceHashes, canJudge }
+  return { validPaths, sourceHashes, places, canJudge }
+}
+
+/**
+ * Whether a string is shown only in places a language translates whole: every place in its
+ * `contexts` is one of `replaced` (`<route>:<section>` keys, as `freeformSourceIndex`'s `places`
+ * name them). Such a string is never shown in that language, translated or not.
+ *
+ * @param {{ contexts?: Array<{ page: string, section: string }> }} unit - a manifest unit
+ * @param {Set<string>} [replaced]
+ */
+export function inPlacesReplaced(unit, replaced) {
+  if (!replaced?.size || !unit?.contexts?.length) return false
+  return unit.contexts.every((context) => replaced.has(placeKey(context)))
 }
 
 /**

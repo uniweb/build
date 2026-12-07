@@ -1042,7 +1042,7 @@ export function writeFreeformTranslations(siteRoot, freeformPending) {
  * @param {string} text - a JSON object
  * @returns {string[]}
  */
-function topLevelKeyOrder(text) {
+export function topLevelKeyOrder(text) {
   const keys = []
   let depth = 0
   for (let i = 0; i < text.length; i++) {
@@ -1059,7 +1059,7 @@ function topLevelKeyOrder(text) {
 }
 
 /** `JSON.stringify(object, null, 2)` of these entries, in their order — see `topLevelKeyOrder`. */
-function jsonObjectText(entries) {
+export function jsonObjectText(entries) {
   if (entries.length === 0) return '{}\n'
   const lines = entries.map(([key, value]) => `  ${JSON.stringify(key)}: ${JSON.stringify(value, null, 2).replace(/\n/g, '\n  ')}`)
   return `{\n${lines.join(',\n')}\n}\n`

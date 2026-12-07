@@ -12,8 +12,9 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { translationKeepsMarkup } from './merge.js'
 import { KEPT_FILE } from './locales.js'
-import { standingFlags } from '../uwx/locale-sync.js'
+import { jsonObjectText, standingFlags, topLevelKeyOrder } from '../uwx/locale-sync.js'
 import { isInExcludedBranch } from '@uniweb/projections'
+import { inPlacesReplaced } from './freeform.js'
 
 /**
  * Audit a locale file against the manifest
@@ -21,9 +22,12 @@ import { isInExcludedBranch } from '@uniweb/projections'
  * @param {string} locale - Locale code (e.g., 'es')
  * @param {Object} [options]
  * @param {string[]} [options.exclude] - the site's `i18n.exclude`
- * @returns {Promise<Object>} Audit result { locale, exists, total, valid, missing, stale, excluded }
+ * @param {Set<string>} [options.replaced] - the places this language translates whole
+ *   (`freeformSourceIndex`'s `places`): a string shown only there is never shown in it, so it is
+ *   neither missing nor valid, and `total` leaves it out. ⛔ Until 2026-12-07 it was missing.
+ * @returns {Promise<Object>} Audit result { locale, exists, total, valid, missing, stale, excluded, replaced }
  */
-export async function auditLocale(localesPath, locale, { exclude = null } = {}) {
+export async function auditLocale(localesPath, locale, { exclude = null, replaced = null } = {}) {
   const manifestPath = join(localesPath, 'manifest.json')
   const localePath = join(localesPath, `${locale}.json`)
 
@@ -32,7 +36,11 @@ export async function auditLocale(localesPath, locale, { exclude = null } = {}) 
   }
 
   const manifest = JSON.parse(await readFile(manifestPath, 'utf-8'))
-  const manifestHashes = new Set(Object.keys(manifest.units))
+  const allHashes = new Set(Object.keys(manifest.units))
+  const replacedHashes = [...allHashes].filter((hash) => inPlacesReplaced(manifest.units[hash], replaced))
+  const replacedSet = new Set(replacedHashes)
+  // What this language shows, and so what is missing or translated in it.
+  const manifestHashes = new Set([...allHashes].filter((hash) => !replacedSet.has(hash)))
 
   // Handle missing locale file
   if (!existsSync(localePath)) {
@@ -42,7 +50,8 @@ export async function auditLocale(localesPath, locale, { exclude = null } = {}) 
       total: manifestHashes.size,
       valid: [],
       missing: [...manifestHashes],
-      stale: []
+      stale: [],
+      replaced: replacedHashes
     }
   }
 
@@ -96,9 +105,10 @@ export async function auditLocale(localesPath, locale, { exclude = null } = {}) 
     }
   }
 
-  // Check for stale entries (in translations but not in manifest)
+  // Check for stale entries (in translations but not in manifest). ⛔ The whole manifest: an entry
+  // for a string shown only where a free-form translation replaces it is kept for when that goes.
   for (const hash of translationHashes) {
-    if (!manifestHashes.has(hash)) {
+    if (!allHashes.has(hash)) {
       const entry = { hash, translation: getTranslationText(translations[hash]) }
       // ⭐ One written for a place on a page the site doesn't translate (`i18n.exclude`) applies there
       // (`extract.js::translationContext`), and the manifest, which takes no string from such a page,
@@ -118,7 +128,8 @@ export async function auditLocale(localesPath, locale, { exclude = null } = {}) 
     stale,
     excluded,
     losesMarkup,
-    outdated
+    outdated,
+    replaced: replacedHashes
   }
 }
 
@@ -173,7 +184,8 @@ export async function cleanLocale(localesPath, locale, staleHashes) {
     return 0
   }
 
-  const translations = JSON.parse(await readFile(localePath, 'utf-8'))
+  const text = await readFile(localePath, 'utf-8')
+  const translations = JSON.parse(text)
 
   let removed = 0
   for (const hash of staleHashes) {
@@ -183,8 +195,14 @@ export async function cleanLocale(localesPath, locale, staleHashes) {
     }
   }
 
+  // ⭐ What is left keeps its place: the file as written, less the stale entries, as a pull writes
+  // one (`locale-sync.js::writeLocaleTranslations`). ⛔ Until 2026-12-07 it was rewritten through an
+  // object, which puts every key of digits alone first, so a clean that removed seven entries moved
+  // the other entries of a file sorted by hash too.
   if (removed > 0) {
-    await writeFile(localePath, JSON.stringify(translations, null, 2))
+    const order = [...new Set(topLevelKeyOrder(text))].filter((key) => key in translations)
+    const rest = Object.keys(translations).filter((key) => !order.includes(key))
+    await writeFile(localePath, jsonObjectText([...order, ...rest].map((key) => [key, translations[key]])))
   }
 
   return removed
