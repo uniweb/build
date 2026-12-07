@@ -360,6 +360,29 @@ describe('emitSyncPackages — local-media (Slice 5)', () => {
     expect(json).toMatch(/"text":\s*"\/files\/guide\.pdf"/)
   })
 
+  // ⛔ Until 2026-12-07 only a media extension made a path a file: a link to a CSV in `public/`
+  // worked in a static build and answered 404 on the hosted page.
+  it('a site path naming a file in public/ goes up whatever its type; a page path does not', async () => {
+    w('public/files/rounds.csv', 'round,check\n1,4\n')
+    w('public/files/code.zip', 'PK')
+    w(
+      'pages/1-home/1-hero.md',
+      '---\ntype: Hero\nid: hero\n---\n# Hi\n\n[The data](/files/rounds.csv), [the code](/files/code.zip), ' +
+        '[a page](/about), [nothing](/files/gone.csv) and [outside](/../site.yml).\n'
+    )
+    const pkg = await emitSyncPackages(SITE)
+    expect(pkg.localAssets).toEqual(expect.arrayContaining(['/files/rounds.csv', '/files/code.zip']))
+    expect(pkg.localAssets).not.toContain('/about')
+    expect(pkg.localAssets).not.toContain('/files/gone.csv')
+    expect(pkg.localAssets).not.toContain('/../site.yml')
+    const serve = 'https://cdn.example/dist/0a1b2c/base.csv'
+    const json = readZip((await emitSyncPackages(SITE, { assetRewrite: { '/files/rounds.csv': serve } })).siteContent.buffer)
+      .get('entities/site-content.json')
+      .toString('utf8')
+    expect(json).toContain(serve)
+    expect(json).not.toContain('"/files/rounds.csv"')
+  })
+
   it('a ref the assetRewrite map omits is left untouched (no broken URL)', async () => {
     w('pages/1-home/1-hero.md', '---\ntype: Hero\nid: hero\n---\n# Hi\n\n![a](/images/a.png)\n\n![b](/images/b.png)\n')
     const pkg = await emitSyncPackages(SITE, { assetRewrite: { '/images/a.png': 'https://cdn/x/base.png' } })

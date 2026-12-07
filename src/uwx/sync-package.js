@@ -19,7 +19,8 @@
 //     changed records. An untouched site with records pushes nothing on either
 //     lane (the idempotent no-op).
 
-import { basename } from 'node:path'
+import { basename, resolve, sep } from 'node:path'
+import { statSync } from 'node:fs'
 import { buildRecordEntities, entityContentHash } from './records.js'
 import { recordItemLists, hasListItems, stampRecordItems } from './record-items.js'
 import { ASSET_SLOTS } from '@uniweb/semantic-parser'
@@ -111,10 +112,12 @@ function collectReferencedModels(node, acc) {
 // (`/images/hero.png`, `./hero.png`); the backend stores media content-addressed
 // and serves it by URL. The deploy uploads the local files and swaps the refs for
 // the backend's serve URLs. Both steps walk the produced entity documents with one
-// generic recursion, filtered by `isLocalAssetPath` (a `/`/`./`/`../` prefix PLUS a
-// media extension) — so it covers PM image `src`, `background`/`params`, record
-// media fields, and localized `{locale: doc}` maps uniformly and safely (non-media
-// strings like `/data/x.json` never match). Mirrors the build's `walkDataAssets`.
+// generic recursion, which takes a string that is a media path (`isLocalAssetPath`: a
+// `/`/`./`/`../` prefix PLUS a media extension) or a site path naming a file `public/`
+// holds (`siteFileTest`) — so it covers PM image `src`, a link's `href`, `background`/
+// `params`, record file fields, and localized `{locale: doc}` maps uniformly and safely
+// (a page's path, or `/data/x.json`, names no file there and never matches). The rewrite
+// swaps only what the upload map names.
 //
 // ⭐ A TEXT NODE'S TEXT IS WHAT A READER READS, never a reference, even when all of it is a path.
 // ⛔ Until 2026-11-01 both walks took it for one: `/assets/front.jpg` in a code span in a guide was
@@ -154,20 +157,51 @@ function outsideAssetRefs(siteDoc) {
   return refs
 }
 
-// Invoke visitor(ref) for every local asset path string anywhere in the document.
-function walkEntityAssets(node, visitor) {
+// Invoke visitor(ref) for every local asset path string anywhere in the document: a media path
+// (`isLocalAssetPath`), or one `namesFile` says names a file the site holds (`siteFileTest`).
+function walkEntityAssets(node, visitor, namesFile = null) {
   if (typeof node === 'string') {
-    if (isLocalAssetPath(node)) visitor(node)
+    if (isLocalAssetPath(node) || namesFile?.(node)) visitor(node)
     return
   }
   if (Array.isArray(node)) {
-    for (const item of node) walkEntityAssets(item, visitor)
+    for (const item of node) walkEntityAssets(item, visitor, namesFile)
     return
   }
   if (node && typeof node === 'object') {
     for (const [key, v] of Object.entries(node)) {
-      if (!isReadersText(node, key)) walkEntityAssets(v, visitor)
+      if (!isReadersText(node, key)) walkEntityAssets(v, visitor, namesFile)
     }
+  }
+}
+
+/**
+ * Whether a site path names a file the site holds: `/x` names `public/x` (`resolveAssetPath`), and
+ * a file there is one whatever its type. So a link to a data file, an archive or a slide deck goes up
+ * with the site as a picture does, and so does such a file in a record's file field. A path to a page
+ * names no file, and one that leaves `public/` is never read.
+ *
+ * ⛔ Until 2026-12-07 only a media extension made a reference a file (`isLocalAssetPath`): a link to
+ * `/files/data.csv` worked in a static build, which serves all of `public/`, and its hosted page
+ * linked to an address that answered 404, with nothing said at the push.
+ *
+ * @param {string} siteRoot
+ * @returns {(ref: string) => boolean}
+ */
+function siteFileTest(siteRoot) {
+  const publicDir = resolve(siteRoot, 'public')
+  const seen = new Map()
+  return (ref) => {
+    if (!ref.startsWith('/') || ref.startsWith('//')) return false
+    if (!seen.has(ref)) {
+      const path = resolve(publicDir, `.${ref}`)
+      let held = false
+      if (path.startsWith(publicDir + sep)) {
+        try { held = statSync(path).isFile() } catch { held = false }
+      }
+      seen.set(ref, held)
+    }
+    return seen.get(ref)
   }
 }
 
@@ -556,6 +590,7 @@ export async function emitSyncPackages(siteRoot, opts = {}) {
   }
   const localAssetSet = new Set()
   const colocatedSeen = new Set()
+  const namesSiteFile = siteFileTest(siteRoot)
   const collectFrom = (doc, taken = null) =>
     doc &&
     walkEntityAssets(doc, (ref) => {
@@ -568,20 +603,21 @@ export async function emitSyncPackages(siteRoot, opts = {}) {
             `use a site-root path (e.g. /images/${ref.replace(/^[./]+/, '')})`
         )
       }
-    })
+    }, namesSiteFile)
   collectFrom(siteDoc, media)
   for (const e of col.entities) collectFrom(e.document)
-  // ⭐ The site's favicon, whatever its type. `.ico` is not media to the walker
-  // (`isLocalAssetPath`), but a host serves the favicon its page shell links only from
-  // the asset store: left as a site path, `/favicon.ico` was linked on every hosted page
-  // and answered 404. The rewrite above already swaps any path the upload map names.
+  // ⭐ The site's favicon, whatever its type, and whether or not `public/` holds it: the walker
+  // takes a `/favicon.ico` only when the file is there, and a host serves the favicon its page
+  // shell links only from the asset store, so one that is missing is said at the upload. Left as a
+  // site path, `/favicon.ico` was linked on every hosted page and answered 404. The rewrite above
+  // already swaps any path the upload map names.
   const sitePath = (v) => typeof v === 'string' && v.startsWith('/') && !v.startsWith('//')
   const favicon = siteDoc?.info?.favicon
   if (sitePath(favicon)) localAssetSet.add(favicon)
   // ⭐ The theme's font files, the same way. A face's `src` names a file under `public/`
-  // as an image path does, but a font is not media to the walker either: left as a site
-  // path, each face was preloaded and @font-face'd on every hosted page from a path that
-  // answered 404.
+  // as an image path does, and the theme is the site's settings, which the walker reads as well;
+  // this takes a face whose file is missing too. Left as a site path, each face was preloaded and
+  // @font-face'd on every hosted page from a path that answered 404.
   const faces = siteDoc?.settings?.theme?.fonts?.faces
   for (const face of Array.isArray(faces) ? faces : []) {
     if (sitePath(face?.src)) localAssetSet.add(face.src)
