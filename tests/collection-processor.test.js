@@ -310,6 +310,58 @@ Content.
       await writeQueryFiles(testDir, {})
       // Should not throw
     })
+
+    // A static build copies public/data/ into dist/, so a query taken out of the site must take its
+    // files with it, or every record in it stays published.
+    describe('a query the site no longer declares', () => {
+      const data = () => join(testDir, 'public', DATA_DIR)
+      const both = (name) => [existsSync(join(data(), `${name}.json`)), existsSync(join(data(), name, 'a.json'))]
+
+      it('has its list and its records removed on the next write', async () => {
+        await writeQueryFiles(testDir, { alumni: [{ $name: 'a' }], people: [{ $name: 'a' }] })
+        expect(both('alumni')).toEqual([true, true])
+
+        await writeQueryFiles(testDir, { people: [{ $name: 'a' }] })
+        expect(both('alumni')).toEqual([false, false])
+        expect(both('people')).toEqual([true, true])
+      })
+
+      it('goes when the site declares no query at all', async () => {
+        await writeQueryFiles(testDir, { alumni: [{ $name: 'a' }] })
+        await writeQueryFiles(testDir, {})
+        expect(both('alumni')).toEqual([false, false])
+      })
+
+      it('leaves a file no build wrote', async () => {
+        mkdirSync(data(), { recursive: true })
+        writeFileSync(join(data(), 'notes.json'), '{}')
+        await writeQueryFiles(testDir, { people: [{ $name: 'a' }] })
+        await writeQueryFiles(testDir, {})
+        expect(existsSync(join(data(), 'notes.json'))).toBe(true)
+      })
+
+      it('never reaches outside public/data/, whatever the note says', async () => {
+        writeFileSync(join(testDir, 'keep.json'), '{}')
+        mkdirSync(join(testDir, '.uniweb'), { recursive: true })
+        writeFileSync(join(testDir, '.uniweb', 'compiled-queries.json'), JSON.stringify({ queries: ['../../keep', '..'] }))
+        await writeQueryFiles(testDir, { people: [{ $name: 'a' }] })
+        expect(existsSync(join(testDir, 'keep.json'))).toBe(true)
+        expect(existsSync(join(data(), 'people.json'))).toBe(true)
+      })
+
+      it('names, and leaves, what a query removed before the build kept its note left behind', async () => {
+        mkdirSync(join(data(), 'faculty'), { recursive: true })
+        writeFileSync(join(data(), 'faculty.json'), '[]')
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+          await writeQueryFiles(testDir, { people: [{ $name: 'a' }] })
+          expect(warn.mock.calls.flat().join('\n')).toMatch(/holds the compiled files of "faculty", which this site doesn't declare.*delete faculty\.json and faculty\//s)
+        } finally {
+          warn.mockRestore()
+        }
+        expect(existsSync(join(data(), 'faculty.json'))).toBe(true)
+      })
+    })
   })
 
   // ⛔ A file holds ONE record, named by the file (ruled 2026-09-27 [Diego]); a list in a YAML or

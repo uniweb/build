@@ -1451,27 +1451,26 @@ async function recordTyping(siteDir, queriesConfig, poolBySchema) {
  * Reconcile a query's per-record directory with the records it should hold this
  * run — delete the `<$name>.json` files that are no longer backed by a record.
  *
- * Why this is not optional. `public/data/` is a persistent, normally-committed
- * directory, so anything written there survives until something removes it.
- * Without this, making a record a draft (`draft: true`, which the build honours
- * automatically) or deleting its source file drops it from the cascade
- * listing — it vanishes from the site — while its per-record file stays on
- * disk with the full body, gets committed, and gets deployed. The author has
- * every reason to believe the content is gone. It is still fetchable at a URL
- * that was public a moment ago.
+ * Why this is not optional. `public/data/` is in the source tree, so anything
+ * written there survives until something removes it, and a static build copies
+ * it into `dist/`. (A scaffolded site ignores it in git; an older one may commit
+ * it.) Without this, making a record a draft (`draft: true`, which the build
+ * honours automatically) or deleting its source file drops it from the query's
+ * list — it vanishes from the site — while its per-record file stays on disk
+ * with the full body and gets deployed. The author has every reason to believe
+ * the content is gone. It is still fetchable at a URL that was public a moment
+ * ago.
  *
  * `public/data/` is the build's output directory and nothing else — authors
  * provide structured data through `records/`, which is the only supported
  * way. So `<name>/` is entirely ours and the reconciliation is total: anything
  * in it that this run did not write is stale by definition.
  *
- * NOT covered: a collection removed from `site.yml` entirely. There is no
- * declaration left to reconcile against, so pruning it would mean the build
- * asserting ownership of a directory on a name match alone. That needs the
- * ownership question answered on purpose, not as a side effect of this.
+ * A query removed from the site entirely is `retireRemovedQueries`', below: by
+ * the names the build itself wrote, never by a name match alone.
  *
  * @param {string} dataDir - `public/data/`, the containing output directory
- * @param {string} name - the declared collection name
+ * @param {string} name - the declared query's name
  * @param {Set<string>} expected - filenames this run wrote, e.g. `hello.json`
  * @returns {Promise<string[]>} the entry names removed
  */
@@ -1500,11 +1499,88 @@ async function pruneOrphanedRecords(dataDir, name, expected) {
   return removed
 }
 
+/** Where a build notes the queries it compiled into `public/data/`: under the site's `.uniweb/`, never shipped or committed. */
+export const COMPILED_QUERIES = join('.uniweb', 'compiled-queries.json')
+
 /**
- * Write collection data to JSON files in public/data/
+ * Remove the files of a query the site no longer declares: its list, `<name>.json`, and its records,
+ * `<name>/`. A static build copies `public/data/` into `dist/`, so without this a query taken out of
+ * `site.yml` stays published, every record in it, on every host the site is deployed to.
+ *
+ * Only by what a build wrote: the names the last run compiled, kept in `COMPILED_QUERIES`. A file
+ * no build wrote, or a name that resolves outside `public/data/`, is never touched. Files left by
+ * a query removed before the build kept that note are named, for the author to delete
+ * (`unclaimedQueries`).
+ *
+ * @param {string} siteDir - the site's root
+ * @param {string} dataDir - its `public/data/`
+ * @param {string[]} names - the queries this run compiled
+ * @returns {Promise<string[]>} the names whose files were removed
+ */
+async function retireRemovedQueries(siteDir, dataDir, names) {
+  const notePath = join(siteDir, COMPILED_QUERIES)
+  let before = []
+  try {
+    const noted = JSON.parse(await readFile(notePath, 'utf8'))?.queries
+    if (Array.isArray(noted)) before = noted.filter((name) => typeof name === 'string' && name)
+  } catch {
+    // no note yet: a first build, or one from before the build kept it
+  }
+  const now = new Set(names)
+  const root = resolve(dataDir)
+  const removed = []
+  for (const name of before) {
+    if (now.has(name)) continue
+    const dir = resolve(dataDir, name)
+    if (!dir.startsWith(root + sep)) continue
+    let gone = false
+    for (const path of [`${dir}.json`, dir]) {
+      if (!existsSync(path)) continue
+      await rm(path, { recursive: true, force: true })
+      gone = true
+    }
+    if (gone) removed.push(name)
+  }
+  if (names.length || before.length) {
+    await mkdir(dirname(notePath), { recursive: true })
+    await writeFile(notePath, `${JSON.stringify({ queries: [...names].sort() }, null, 2)}\n`)
+  }
+  if (removed.length) {
+    // A deletion is always worth naming: these files were public a moment ago.
+    console.log(
+      `[query-processor] Removed the compiled files of ${removed.length === 1 ? 'a query' : `${removed.length} queries`} ` +
+        `the site no longer declares, from ${dataDir}: ${removed.map((name) => `${name}.json, ${name}/`).join('; ')}`
+    )
+  }
+  return removed
+}
+
+/**
+ * The compiled queries in `public/data/` that no build of this site claims: a list and its records'
+ * directory, `<name>.json` beside `<name>/`, for a name the site doesn't declare and no build noted.
+ * They are left from a query removed before the build kept its note, and a static build ships them.
+ *
+ * @param {string} dataDir - the site's `public/data/`
+ * @param {Set<string>} claimed - the names this run compiled
+ * @returns {Promise<string[]>}
+ */
+async function unclaimedQueries(dataDir, claimed) {
+  if (!existsSync(dataDir)) return []
+  const entries = await readdir(dataDir, { withFileTypes: true })
+  const dirs = new Set(entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name))
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+    .map((entry) => entry.name.slice(0, -'.json'.length))
+    .filter((name) => dirs.has(name) && !claimed.has(name))
+    .sort()
+}
+
+/**
+ * Write each query's records to JSON files in public/data/, and remove those of a query the site
+ * no longer declares (`retireRemovedQueries`).
  *
  * @param {string} siteDir - Site root directory
- * @param {Object} collections - Map of collection name to items array
+ * @param {Object} byQuery - Map of query name to its records
  * @returns {Promise<void>}
  *
  * @example
@@ -1514,14 +1590,11 @@ async function pruneOrphanedRecords(dataDir, name, expected) {
  * // Creates public/data/articles.json
  */
 export async function writeQueryFiles(siteDir, byQuery, queriesConfig = null) {
-  if (!byQuery || Object.keys(byQuery).length === 0) {
-    return
-  }
-
   const dataDir = join(siteDir, 'public', DATA_DIR)
-  await mkdir(dataDir, { recursive: true })
+  const names = Object.keys(byQuery || {})
+  if (names.length) await mkdir(dataDir, { recursive: true })
 
-  for (const [name, items] of Object.entries(byQuery)) {
+  for (const [name, items] of Object.entries(byQuery || {})) {
     const rawConfig = queriesConfig?.[name]
     const parsed = rawConfig ? parseQueryConfig(name, rawConfig) : null
 
@@ -1565,5 +1638,15 @@ export async function writeQueryFiles(siteDir, byQuery, queriesConfig = null) {
         `file(s) from ${recordsDir}: ${pruned.join(', ')}`
       )
     }
+  }
+
+  await retireRemovedQueries(siteDir, dataDir, names)
+  const unclaimed = await unclaimedQueries(dataDir, new Set(names))
+  if (unclaimed.length) {
+    console.warn(
+      `[query-processor] ${dataDir} holds the compiled files of ${unclaimed.map((name) => `"${name}"`).join(', ')}, ` +
+        `which this site doesn't declare, and a static build ships them. They are left from a query ` +
+        `removed earlier: delete ${unclaimed.map((name) => `${name}.json and ${name}/`).join(', ')}.`
+    )
   }
 }
