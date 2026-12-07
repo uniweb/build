@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { markdownToProseMirror } from '@uniweb/content-reader'
 import { dataBlockModels } from '../../src/i18n/data-models.js'
 import { visitDataBlockStrings } from '../../src/i18n/data-strings.js'
-import { extractTranslatableContent } from '../../src/i18n/extract.js'
+import { extractTranslatableContent, dataBlocks, blockModels } from '../../src/i18n/extract.js'
 import { mergeTranslations, resolveDocForLocale } from '../../src/i18n/merge.js'
 import { unwrapLocalizedContent } from '../../src/uwx/locale-sync.js'
 import { computeHash } from '../../src/i18n/hash.js'
@@ -51,6 +51,9 @@ beforeEach(() => {
   section('Plain', `{ title: 'Plain', data: { things: {}, promo: {} } }`)
   // A list schema's key: the block is the list itself, a form's controls.
   section('Ask', `{ title: 'Ask', data: { form: '@std/form' } }`)
+  // A page with words of its own, and an inset with others under the same key.
+  section('Article', `{ title: 'Article', data: { labels: { previous: 'string' } } }`)
+  section('Finder', `{ title: 'Finder', inset: true, data: { labels: { placeholder: 'string', results: 'string' } } }`)
 })
 afterEach(() => rmSync(ROOT, { recursive: true, force: true }))
 
@@ -197,6 +200,53 @@ describe('a list schema\'s block is its entries — a form\'s labels and choices
     const pulled = []
     unwrapLocalizedContent({ en: source, fr }, 'en', { addStructuralMap: (locale, map) => pulled.push([locale, map]), noteFreeform: (locale) => pulled.push([locale, 'FREE-FORM']) }, null, null, null, modelFor)
     expect(pulled).toEqual([['fr', { 'What it is about': 'Le sujet', 'Something else': 'Autre chose', 'What happened': 'Ce qui s’est passé' }]])
+  })
+})
+
+// ⭐ A container's body is its inset's content (`@uniweb/core/insets`), so a block inside one is what
+// the inset declares. ⛔ Until 2026-12-06 it was typed by the section around it: a search box's words
+// inside a doc page were read by the page's model of its own words, and none was offered.
+describe('a block inside a container inset is the inset\'s', () => {
+  const sectionDoc = () => markdownToProseMirror(
+    '# Not found\n\n' +
+    '````@Finder\n```yaml:labels\nplaceholder: Search the docs\nresults: Results\n```\n````\n\n' +
+    '```yaml:labels\nprevious: Previous\n```\n')
+  const site = () => ({ config: { defaultLanguage: 'en' }, pages: [{ route: '/', sections: [{ id: 'missing', type: 'Article', content: sectionDoc() }] }] })
+  const blocks = (doc) => dataBlocks(doc).map(({ node, inset }) => [inset, node.attrs.data])
+  const table = {
+    [computeHash('Search the docs')]: 'Rechercher dans la doc',
+    [computeHash('Results')]: 'Résultats',
+    [computeHash('Previous')]: 'Précédent',
+  }
+
+  it('the walk names the inset each block sits in', () => {
+    expect(blocks(sectionDoc())).toEqual([
+      ['Finder', { placeholder: 'Search the docs', results: 'Results' }],
+      [null, { previous: 'Previous' }],
+    ])
+  })
+
+  it('extraction offers its words by its declaration, the build and a push translate them alike, and a pull reads them back', async () => {
+    const models = await dataBlockModels(SITE)
+    const units = Object.values(extractTranslatableContent(site(), { dataModel: models }).units).map((u) => u.source)
+    expect(units).toEqual(expect.arrayContaining(['Search the docs', 'Results', 'Previous']))
+    // CONTROL — typed by the section around it, the inset's block offers nothing.
+    const bySection = Object.values(extractTranslatableContent(site(), { dataModel: (type, tag) => models('Article', tag) }).units).map((u) => u.source)
+    expect(bySection).not.toContain('Search the docs')
+
+    const built = blocks(mergeTranslations(site(), table, { dataModel: models }).pages[0].sections[0].content)
+    expect(built).toEqual([
+      ['Finder', { placeholder: 'Rechercher dans la doc', results: 'Résultats' }],
+      [null, { previous: 'Précédent' }],
+    ])
+
+    const modelFor = blockModels(models, 'Article')
+    const source = sectionDoc()
+    const fr = resolveDocForLocale(source, table, { page: '/', section: 'missing' }, modelFor)
+    expect(blocks(fr)).toEqual(built)
+    const pulled = []
+    unwrapLocalizedContent({ en: source, fr }, 'en', { addStructuralMap: (locale, map) => pulled.push([locale, map]), noteFreeform: (locale) => pulled.push([locale, 'FREE-FORM']) }, null, null, null, modelFor)
+    expect(pulled).toEqual([['fr', { 'Search the docs': 'Rechercher dans la doc', Results: 'Résultats', Previous: 'Précédent' }]])
   })
 })
 

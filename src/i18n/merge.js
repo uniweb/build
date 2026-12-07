@@ -14,7 +14,7 @@
 
 import { computeHash } from './hash.js'
 import { loadFreeformTranslation } from './freeform.js'
-import { elementText, blockElements, translationContext, pageMetaContext, SITE_META_CONTEXT, imageNodes, TRANSLATED_IMAGE_ATTRS } from './extract.js'
+import { elementText, blockElements, translationContext, pageMetaContext, SITE_META_CONTEXT, imageNodes, TRANSLATED_IMAGE_ATTRS, dataBlocks, blockModels } from './extract.js'
 import { visitDataBlockStrings } from './data-strings.js'
 import { inlineMarkdownToProseMirror } from '@uniweb/content-reader'
 
@@ -298,7 +298,7 @@ function translateSectionSync(section, pageRoute, translations, fallbackToSource
 
   if (section.content?.type === 'doc') {
     translateProseMirrorDoc(section.content, context, translations, fallbackToSource)
-    translateDataBlocks(section.content, context, translations, fallbackToSource, (tag) => dataModel?.(section.type, tag) ?? null)
+    translateDataBlocks(section.content, context, translations, fallbackToSource, blockModels(dataModel, section.type))
     translateImages(section.content, context, translations, fallbackToSource)
   }
 
@@ -331,7 +331,7 @@ async function translateSectionAsync(section, page, translations, options) {
     // Fall back to hash-based translation
     if (section.content?.type === 'doc') {
       translateProseMirrorDoc(section.content, context, translations, fallbackToSource)
-      translateDataBlocks(section.content, context, translations, fallbackToSource, (tag) => dataModel?.(section.type, tag) ?? null)
+      translateDataBlocks(section.content, context, translations, fallbackToSource, blockModels(dataModel, section.type))
       translateImages(section.content, context, translations, fallbackToSource)
     }
   }
@@ -626,31 +626,24 @@ function withoutMarks(node, marks) {
  * ⭐ A block whose key its section type declares the shape of translates the fields that shape says
  * are text, and only those (`data-strings.js::visitDataBlockStrings`) — the fields extraction
  * offered, so a translation of an enum's value that happens to share its words with prose elsewhere
- * is never applied to it.
+ * is never applied to it. A block inside a container inset is the inset's (`extract.js::dataBlocks`,
+ * the walk extraction takes, so the two reach the same blocks).
  *
- * @param {(tag: string) => Object|null} [modelFor] - the model of a block's key, by its tag
+ * @param {(tag: string, inset: string|null) => Object|null} [modelFor] - the model of a block's key,
+ *   by its tag and the container inset it sits in (`extract.js::blockModels`)
  * @returns {boolean} whether any value was translated
  */
 function translateDataBlocks(doc, context, translations, fallbackToSource, modelFor = () => null) {
   let changed = false
-  const walk = (nodes) => {
-    for (const node of nodes || []) {
-      if (!node) continue
-      if (node.type === 'dataBlock') {
-        const data = node.attrs?.data
-        if (data && typeof data === 'object') {
-          visitDataBlockStrings(data, (value) => {
-            const translated = lookupTranslation(value, context, translations, fallbackToSource)
-            if (translated !== value) changed = true
-            return translated
-          }, modelFor(node.attrs?.tag))
-        }
-      } else if (Array.isArray(node.content)) {
-        walk(node.content)
-      }
-    }
+  for (const { node, inset } of dataBlocks(doc)) {
+    const data = node.attrs?.data
+    if (!data || typeof data !== 'object') continue
+    visitDataBlockStrings(data, (value) => {
+      const translated = lookupTranslation(value, context, translations, fallbackToSource)
+      if (translated !== value) changed = true
+      return translated
+    }, modelFor(node.attrs?.tag, inset))
   }
-  walk(doc?.content)
   return changed
 }
 
@@ -715,8 +708,9 @@ export function translatedImage(value) {
  * locale). Lets the sync producer emit a self-contained per-locale DOC instead of a
  * source-keyed map (which a consumer would otherwise resolve against the source).
  *
- * `modelFor` is the section's data-block models by tag — `(tag) => dataModel(section.type, tag)` —
- * so a push translates a block as the build does; without it, blocks are walked by the heuristic.
+ * `modelFor` is the section's data-block models — `extract.js::blockModels(dataModel, section.type)`,
+ * which types a block inside a container inset by the inset — so a push translates a block as the
+ * build does; without it, blocks are walked by the heuristic.
  */
 export function resolveDocForLocale(sourceDoc, table, context = { page: '', section: '' }, modelFor = () => null) {
   if (!sourceDoc || sourceDoc.type !== 'doc' || !table) return null

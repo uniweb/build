@@ -202,7 +202,7 @@ function extractFromSection(section, pageRoute, units, dataModel = null) {
 
   if (section.content?.type === 'doc') {
     extractFromProseMirrorDoc(section.content, context, units)
-    extractFromDataBlocks(section.content, context, units, (tag) => dataModel?.(section.type, tag) ?? null)
+    extractFromDataBlocks(section.content, context, units, blockModels(dataModel, section.type))
     extractFromImages(section.content, context, units)
   }
 
@@ -239,33 +239,58 @@ function extractFromSection(section, pageRoute, units, dataModel = null) {
  * contract is untouched.
  */
 function extractFromDataBlocks(doc, context, units, modelFor = () => null) {
-  for (const node of dataBlockNodes(doc)) {
+  for (const { node, inset } of dataBlocks(doc)) {
     const { tag, data } = node.attrs || {}
     if (!tag || !data || typeof data !== 'object') continue
 
     visitDataBlockStrings(data, (value, fieldPath) => {
       addUnit(units, value, `data.${tag}.${fieldPath}`, context)
-    }, modelFor(tag))
+    }, modelFor(tag, inset))
   }
 }
 
 /**
- * Every tagged data block in a doc, including any nested inside a container.
+ * Every tagged data block in a doc, including any nested inside a container, each with the
+ * component of the container inset it sits in (`inset`), or `null` when it is the doc's own.
+ *
+ * ⭐ A block inside a ` ```@Name ` container is that component's: the container's body is the
+ * inset's content (`@uniweb/core/insets`), so its blocks are what the inset's `meta.js` declares,
+ * never what the section's does. The nearest container wins. ⛔ Until 2026-12-06 every block was
+ * typed by the section, so a search box's words inside a doc page were read by the page's model of
+ * its own words, and none was offered for translation.
+ *
+ * The one walk for extraction, the build's merge, the push and the pull, so what one offers the
+ * others translate and read back.
+ *
+ * @returns {Array<{ node: object, inset: string|null }>}
  */
-export function dataBlockNodes(doc) {
+export function dataBlocks(doc) {
   const out = []
-  const walk = (nodes) => {
+  const walk = (nodes, inset) => {
     for (const node of nodes || []) {
       if (!node) continue
-      if (node.type === 'dataBlock') out.push(node)
-      else if (CONTAINER_BLOCKS.has(node.type)) walk(node.content)
+      if (node.type === 'dataBlock') out.push({ node, inset })
+      else if (node.type === 'inset_block') walk(node.content, node.attrs?.component || inset)
+      else if (CONTAINER_BLOCKS.has(node.type)) walk(node.content, inset)
       else if (node.type === 'bulletList' || node.type === 'orderedList') {
-        for (const listItem of node.content || []) walk(listItem.content)
+        for (const listItem of node.content || []) walk(listItem.content, inset)
       }
     }
   }
-  walk(doc?.content)
+  walk(doc?.content, null)
   return out
+}
+
+/**
+ * The models of a section's data blocks, as each walk asks for them: `(tag, inset) => model|null`.
+ * A block of the section's own is typed by the section's `type`; one inside a container inset, by
+ * the inset's component (`dataBlocks`). `dataModel` is the site's lookup (`data-models.js`).
+ *
+ * @param {((type: string, tag: string) => object|null)|null} dataModel
+ * @param {string} type - the section's (or a record's) type
+ */
+export function blockModels(dataModel, type) {
+  return (tag, inset = null) => dataModel?.(inset || type, tag) ?? null
 }
 
 /**

@@ -93,7 +93,7 @@ import { readKept, restoreKept, contextKey, loadLocaleTranslations, localizeScal
 import { unwrapLocalized } from './backfill.js'
 import { loadFreeformTranslation } from '../i18n/freeform.js'
 import { resolveLocaleList } from '../i18n/locales.js'
-import { translationContext, pageMetaContext, SITE_META_CONTEXT, blockElements, elementText } from '../i18n/extract.js'
+import { translationContext, pageMetaContext, SITE_META_CONTEXT, blockElements, elementText, blockModels } from '../i18n/extract.js'
 import { documentSourceLocale } from './source-locale.js'
 import { splitOpenGraph, openGraphValue, seoBesideOpenGraph } from './open-graph.js'
 import { isAuthoredPreview } from './authored-preview.js'
@@ -232,7 +232,7 @@ async function localizeContentTree(pages, layoutSections, sourceLocale, targetLo
     // context-specific override applies here and nowhere else. ⛔ Until 2026-09-26 every section was
     // resolved with none, so an override never reached a backend.
     const context = translationContext({ stableId }, page?.route, exclude)
-    let localized = localizeContentDoc(record.content, sourceLocale, targetLocales, translations, context, (tag) => dataModel(record.type, tag))
+    let localized = localizeContentDoc(record.content, sourceLocale, targetLocales, translations, context, blockModels(dataModel, record.type))
     const freeform = new Set()
     if (page) {
       const section = { stableId }

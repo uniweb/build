@@ -22,7 +22,7 @@ import yaml from 'js-yaml'
 import { YAML_OPTIONS } from '../utils/yaml-schema.js'
 import { proseMirrorToMarkdown, serializeInlineContent } from '@uniweb/content-writer'
 import { computeHash } from '../i18n/hash.js'
-import { blockElements, elementText, dataBlockNodes, imageNodes, imageMarkup, TRANSLATED_IMAGE_ATTRS } from '../i18n/extract.js'
+import { blockElements, elementText, dataBlocks, imageNodes, imageMarkup, TRANSLATED_IMAGE_ATTRS } from '../i18n/extract.js'
 import { visitDataBlockStrings } from '../i18n/data-strings.js'
 import { resolveDocForLocale, translatedInline, translatedImage, linkLabels, toPlainText } from '../i18n/merge.js'
 import { ASSET_SLOTS } from '@uniweb/semantic-parser'
@@ -348,8 +348,8 @@ export function writeKept(siteRoot, kept, subdir = '', read = null) {
  * @param {string[]} [targetLocales]
  * @param {object} [translations] - `{ locale: { hash: tgt } }` from loadLocaleTranslations
  * @param {object} [context] - the section's translation context
- * @param {(tag: string) => object|null} [modelFor] - the section's data-block models by tag
- *   (`i18n/data-models.js`), so a block is translated as the build translates it
+ * @param {(tag: string, inset: string|null) => object|null} [modelFor] - the section's data-block
+ *   models (`i18n/extract.js::blockModels`), so a block is translated as the build translates it
  */
 export function localizeContentDoc(doc, sourceLocale, targetLocales, translations, context = undefined, modelFor = () => null) {
   // Non-docs (null, an already-localized map) pass through untouched.
@@ -797,20 +797,21 @@ function labelsAlone(source, target, whole) {
 // cannot be said per string, and the whole translation is free-form. ⛔ Until 2026-09-26 a data block
 // was not read here at all, and its translations were not sent (`merge.js::translateDataBlocks`).
 function addDataBlockStrings(map, sourceDoc, targetDoc, modelFor = () => null, checks = null) {
-  const srcBlocks = dataBlockNodes(sourceDoc)
-  const tgtBlocks = dataBlockNodes(targetDoc)
+  const srcBlocks = dataBlocks(sourceDoc)
+  const tgtBlocks = dataBlocks(targetDoc)
   if (srcBlocks.length !== tgtBlocks.length) return null
   for (let i = 0; i < srcBlocks.length; i++) {
-    const s = srcBlocks[i].attrs || {}
-    const t = tgtBlocks[i].attrs || {}
-    if (s.tag !== t.tag) return null
+    const s = srcBlocks[i].node.attrs || {}
+    const t = tgtBlocks[i].node.attrs || {}
+    const { inset } = srcBlocks[i]
+    if (s.tag !== t.tag || inset !== tgtBlocks[i].inset) return null
     if (!s.data || typeof s.data !== 'object') {
       if (canonicalJson(s.data) !== canonicalJson(t.data)) return null
       continue
     }
     const strings = (data) => {
       const out = []
-      visitDataBlockStrings(JSON.parse(JSON.stringify(data ?? null)), (value) => void out.push(value), modelFor(s.tag))
+      visitDataBlockStrings(JSON.parse(JSON.stringify(data ?? null)), (value) => void out.push(value), modelFor(s.tag, inset))
       return out
     }
     const from = strings(s.data)
@@ -823,7 +824,7 @@ function addDataBlockStrings(map, sourceDoc, targetDoc, modelFor = () => null, c
       pairs.set(from[j], to[j])
     }
     const rebuilt = JSON.parse(JSON.stringify(s.data))
-    visitDataBlockStrings(rebuilt, (value) => pairs.get(value) ?? value, modelFor(s.tag))
+    visitDataBlockStrings(rebuilt, (value) => pairs.get(value) ?? value, modelFor(s.tag, inset))
     if (canonicalJson(rebuilt) !== canonicalJson(t.data)) return null
     for (const [from, to] of pairs) {
       map[from.trim()] = to

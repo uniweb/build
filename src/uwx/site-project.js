@@ -57,7 +57,7 @@ import { buildRouteOf } from './site.js'
 import { ATOMIC_PARENT, knownMode } from './route-mode.js'
 import { fileLinkTargets } from '../site/file-links.js'
 import { DEFAULT_SECTION_TYPE } from '@uniweb/core/section-type'
-import { translationContext, pageMetaContext, SITE_META_CONTEXT } from '../i18n/extract.js'
+import { translationContext, pageMetaContext, SITE_META_CONTEXT, blockModels } from '../i18n/extract.js'
 import { authorableDeclaration, DECLARATION_KEYS } from '../site/fetch-shapes.js'
 import { createTranslationCollector, writeLocaleTranslations, writeFreeformTranslations, writeKept, unwrapLocalizedContent, isProseMirrorDoc } from './locale-sync.js'
 import { unwritableNodes } from '@uniweb/content-writer'
@@ -467,7 +467,7 @@ export function sectionRecordToFile({ filePath, record, sourceLocale = LOCALIZED
   // free-form target body is captured with `freeformRelPath` for writing under
   // locales/freeform/. A bare doc (source-only / pre-localization) passes through.
   // A data block is read back by what the section's type declares it is, as the push translated it.
-  const sourceContent = unwrapLocalizedContent(content, sourceLocale, collector, freeformRelPath, freeformCandidates, context, (tag) => dataModel?.(type, tag) ?? null)
+  const sourceContent = unwrapLocalizedContent(content, sourceLocale, collector, freeformRelPath, freeformCandidates, context, blockModels(dataModel, type))
 
   const { hidden: paramHidden, fetch: paramFetch, ...paramsRest } = params && typeof params === 'object' ? params : {}
   // ⭐ A PARAM WHOSE NAME THE FILE GIVES SOMETHING ELSE IS WRITTEN UNDER `props:`, which the build merges
