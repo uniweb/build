@@ -72,8 +72,41 @@ export function eachSectionField(holder, fields, path, visit) {
  * @param {string} [prefix] - prepended to each path (`[0]` for a list's first item)
  */
 export function visitModelStrings(record, model, visit, prefix = '') {
+  eachModelField(record, model, localizedStrings(visit, prefix))
+}
+
+/**
+ * The one section a lowered model's root is a list of: exactly one section, and it `multiple`, as
+ * `@uniweb/schemas/conform`'s `rootListSection` reads a normalized schema (`@std/nav`, `@std/form`).
+ * A key typed by such a model holds that list (ruled 2026-10-07), so what a data block under it holds
+ * is the list's entries, never records each holding the list under the section's name.
+ *
+ * @param {object} model - a lowered data schema (`toDataSchemaDeclaration`)
+ * @returns {object|null} the section, or null when the root is a record
+ */
+export function rootListOf(model) {
+  const sections = Object.values(model?.sections || {})
+  const only = sections.length === 1 ? sections[0] : null
+  return only?.multiple && only.fields ? only : null
+}
+
+/**
+ * Each string one entry of a list section marks `localized`, as `visitModelStrings` hands a
+ * record's: a form's control, a nav's link.
+ *
+ * @param {object} entry
+ * @param {object} section - the list section (`rootListOf`)
+ * @param {(value: string, path: string) => string|void} visit
+ * @param {string} [prefix] - prepended to each path (`[0]` for the list's first entry)
+ */
+export function visitEntryStrings(entry, section, visit, prefix = '') {
+  eachSectionField(entry, section.fields, '', localizedStrings(visit, prefix))
+}
+
+// The visit for each field: a `localized` field's string, or each string of a list of them.
+function localizedStrings(visit, prefix) {
   const pathOf = (path) => (prefix ? (path.startsWith('[') ? `${prefix}${path}` : `${prefix}.${path}`) : path)
-  eachModelField(record, model, (holder, name, field, path) => {
+  return (holder, name, field, path) => {
     if (!field.localized) return
     const value = holder[name]
     if (typeof value === 'string') {
@@ -87,5 +120,5 @@ export function visitModelStrings(record, model, visit, prefix = '') {
         if (typeof next === 'string' && next !== item) value[i] = next
       })
     }
-  })
+  }
 }

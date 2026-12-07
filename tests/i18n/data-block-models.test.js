@@ -49,6 +49,8 @@ beforeEach(() => {
   w('fdn/schemas/member.yml', 'name: member\nfields:\n  name: { type: string }\n  role: { type: string, enum: [lead, member] }\n')
   // Keys with no shape — and one the foundation shapes, declared here without one.
   section('Plain', `{ title: 'Plain', data: { things: {}, promo: {} } }`)
+  // A list schema's key: the block is the list itself, a form's controls.
+  section('Ask', `{ title: 'Ask', data: { form: '@std/form' } }`)
 })
 afterEach(() => rmSync(ROOT, { recursive: true, force: true }))
 
@@ -141,6 +143,60 @@ describe('the four walks agree', () => {
     const heuristic = []
     unwrapLocalizedContent({ en: source, fr }, 'en', { addStructuralMap: (l, m) => heuristic.push(m), noteFreeform: () => heuristic.push('FREE-FORM') })
     expect(heuristic).toEqual(['FREE-FORM'])
+  })
+})
+
+// ⭐ A key typed by a list schema holds that list (`rootListSection`, ruled 2026-10-07), so a block
+// under it is the list's entries: a form's controls. ⛔ Until 2026-12-06 each control was walked as a
+// record of the form, which holds its controls under the section's name, so no label was found.
+describe('a list schema\'s block is its entries — a form\'s labels and choices', () => {
+  const FORM = '```yaml:form\n' +
+    '- name: topic\n  type: string\n  label: What it is about\n  enum:\n' +
+    '    - value: invoices\n      label: Invoices and quotes\n    - value: other\n      label: Something else\n' +
+    '- name: message\n  type: text\n  label: What happened\n  placeholder: Tell us in a sentence or two\n  required: true\n' +
+    '```\n'
+  const sectionDoc = () => markdownToProseMirror('# Write to us\n\n' + FORM)
+  const site = () => ({ config: { defaultLanguage: 'en' }, pages: [{ route: '/', sections: [{ id: 'ask', type: 'Ask', content: sectionDoc() }] }] })
+  const blockOf = (doc) => doc.content.find((n) => n.type === 'dataBlock').attrs.data
+  const table = {
+    [computeHash('What it is about')]: 'Le sujet',
+    [computeHash('Something else')]: 'Autre chose',
+    [computeHash('What happened')]: 'Ce qui s’est passé',
+    [computeHash('topic')]: 'sujet',
+    [computeHash('other')]: 'autre',
+  }
+
+  it('the walk visits each control\'s words, never its name, type or values', async () => {
+    const model = (await dataBlockModels(SITE))('Ask', 'form')
+    const seen = []
+    visitDataBlockStrings(blockOf(sectionDoc()), (value, path) => void seen.push(`${path}=${value}`), model)
+    expect(seen).toEqual([
+      '[0].label=What it is about',
+      '[0].enum[0].label=Invoices and quotes',
+      '[0].enum[1].label=Something else',
+      '[1].label=What happened',
+      '[1].placeholder=Tell us in a sentence or two',
+    ])
+  })
+
+  it('extraction offers them, and the build and a push translate them alike, a pull reading them back', async () => {
+    const models = await dataBlockModels(SITE)
+    const units = Object.values(extractTranslatableContent(site(), { dataModel: models }).units).map((u) => u.source)
+    expect(units).toEqual(expect.arrayContaining(['What it is about', 'Invoices and quotes', 'Something else', 'What happened']))
+    expect(units).not.toContain('topic')
+    expect(units).not.toContain('other')
+
+    const built = blockOf(mergeTranslations(site(), table, { dataModel: models }).pages[0].sections[0].content)
+    expect(built[0]).toMatchObject({ name: 'topic', label: 'Le sujet', enum: [{ value: 'invoices', label: 'Invoices and quotes' }, { value: 'other', label: 'Autre chose' }] })
+    expect(built[1]).toMatchObject({ name: 'message', label: 'Ce qui s’est passé' })
+
+    const modelFor = (tag) => models('Ask', tag)
+    const source = sectionDoc()
+    const fr = resolveDocForLocale(source, table, { page: '/', section: 'ask' }, modelFor)
+    expect(blockOf(fr)).toEqual(built)
+    const pulled = []
+    unwrapLocalizedContent({ en: source, fr }, 'en', { addStructuralMap: (locale, map) => pulled.push([locale, map]), noteFreeform: (locale) => pulled.push([locale, 'FREE-FORM']) }, null, null, null, modelFor)
+    expect(pulled).toEqual([['fr', { 'What it is about': 'Le sujet', 'Something else': 'Autre chose', 'What happened': 'Ce qui s’est passé' }]])
   })
 })
 

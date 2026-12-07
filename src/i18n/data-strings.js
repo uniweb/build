@@ -19,7 +19,7 @@
  * missed field shows up as untranslated content nobody notices.
  */
 
-import { visitModelStrings } from './model-fields.js'
+import { rootListOf, visitEntryStrings, visitModelStrings } from './model-fields.js'
 
 /** Field names skipped by the heuristic extractor (structural, not human-readable). */
 export const HEURISTIC_SKIP_FIELDS = new Set([
@@ -131,6 +131,11 @@ export function visitDataStrings(data, visit, path = '', depth = 0) {
  */
 export function visitDataBlockStrings(data, visit, model = null) {
   if (!model) return visitDataStrings(data, visit)
-  if (Array.isArray(data)) data.forEach((item, i) => visitModelStrings(item, model, visit, `[${i}]`))
-  else visitModelStrings(data, model, visit)
+  if (!Array.isArray(data)) return visitModelStrings(data, model, visit)
+  // ⭐ Under a list schema's key, the block is that list (`rootListOf`): each item is an entry of its
+  // one section, a form's control or a nav's link. Under any other model, each item is a record. ⛔
+  // Until 2026-12-06 every item was walked as a record, which holds a list schema's entries under the
+  // section's name, so a form's labels and its choices were never offered, translated or read back.
+  const list = rootListOf(model)
+  data.forEach((item, i) => (list ? visitEntryStrings(item, list, visit, `[${i}]`) : visitModelStrings(item, model, visit, `[${i}]`)))
 }
