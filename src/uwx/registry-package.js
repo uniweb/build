@@ -34,7 +34,13 @@ import { normalizeFoundationSchema } from '@uniweb/schemas/foundation'
 import { parseOptionsRef } from '@uniweb/schemas/format'
 import { qualifyRef } from '@uniweb/schemas/refs'
 import { mappingInFull } from '../foundation/mappings.js'
-import { toolsOnTheWire } from '../foundation/tools.js'
+import { toolsOnTheWire, usesOnTheWire } from '../foundation/tools.js'
+
+/** The `agent` section: the tools, and `uses` where a tool names an ability. */
+function agentOnTheWire(tools) {
+  const uses = usesOnTheWire(tools)
+  return { tools: toolsOnTheWire(tools), ...(uses.length && { uses }) }
+}
 import { toDataSchemaDeclaration, optionsSectionPath } from './data-schema.js'
 import { checkFoundationName, checkRegistrationScope, splitFoundationName } from '../foundation-name.js'
 
@@ -125,8 +131,9 @@ export function buildRegistryPackage({ schema, foundationDir, scope, exporter, e
     ...(mappingRefs.length && { mappings: { refs: mappingRefs } }),
     ...(vendorRefs.length && { vendors: { refs: vendorRefs } }),
     // The agent tools its code offers, for an owner to choose from: names, labels and descriptions,
-    // never the code or `input_schema` (`foundation/tools.js`). Absent when it declares none.
-    ...(Object.keys(schema._tools || {}).length && { agent: { tools: toolsOnTheWire(schema._tools) } }),
+    // never the code or `input_schema`, and the abilities they use, such as `pictures`, for the
+    // backend to ask its owner a key for (`foundation/tools.js`). Absent when it declares none.
+    ...(Object.keys(schema._tools || {}).length && { agent: agentOnTheWire(schema._tools) }),
   }
 
   // Data schemas, then mappings, then compute files, then the foundation: a backend installs them in

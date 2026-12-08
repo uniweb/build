@@ -28,6 +28,24 @@
  *   - a `description` that is missing or not text, or a `label` that is not text;
  *   - an `input_schema` that is not a map.
  *
+ *   - a `uses` that is not an ability's name, a word of `a–z 0–9 _ -`.
+ *
+ * ⭐ A TOOL MAY NAME AN ABILITY IT USES, never a key or a vendor. A tool the SDK provides, such as
+ * `pictureTool`, carries `uses: 'pictures'`, and a foundation offers it with a file of its own:
+ *
+ * ```js
+ * // src/tools/draw_picture.js
+ * export { pictureTool as default } from '@uniweb/sdk/tools'
+ * ```
+ *
+ * The register wire then names the tool in `agent.tools`, for the owner to choose, and the ability in
+ * `agent.uses`, so the backend asks its owner for what the ability needs, such as a key. Both come
+ * from the one file, so they can't disagree. Which abilities a backend offers is its own: the build
+ * keeps no list, and a backend refuses a name it doesn't offer.
+ *
+ * An `input_schema` may be a function, which the SDK calls when a conversation starts, for a schema
+ * made from what the engine offers. The build never calls it.
+ *
  * Tools are editor-time only: they ride in `schema.json` as `_tools` and never reach a page.
  *
  * @module
@@ -40,6 +58,9 @@ import { loadMappingFile } from './mappings.js'
 
 /** The folder, under a foundation's source root. */
 export const TOOLS_DIR = 'tools'
+
+/** An ability's name, as a tool's `uses` gives it. */
+export const ABILITY = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
 /** A tool's name, as the model provider takes it. */
 export const TOOL_NAME = /^[A-Za-z0-9_-]{1,128}$/
@@ -119,7 +140,12 @@ export function toolProblems(name, decl) {
     found.push('`description` is missing: say what the tool does, for the model and the owner.')
   }
   if ('label' in decl && (typeof decl.label !== 'string' || !decl.label.trim())) found.push('`label` is text.')
-  if ('input_schema' in decl && !isMap(decl.input_schema)) found.push('`input_schema` is a JSON Schema object.')
+  if ('input_schema' in decl && !isMap(decl.input_schema) && typeof decl.input_schema !== 'function') {
+    found.push('`input_schema` is a JSON Schema object, or a function that makes one.')
+  }
+  if ('uses' in decl && (typeof decl.uses !== 'string' || !ABILITY.test(decl.uses))) {
+    found.push("`uses` is the name of an ability the tool uses, such as `'pictures'`.")
+  }
   if ('name' in decl && decl.name !== name) {
     found.push(`\`name\` is \`${decl.name}\`, but the file's name is the tool's: leave \`name\` out, or rename the file.`)
   }
@@ -140,4 +166,14 @@ export function toolsOnTheWire(tools) {
       const { label, description } = tools[name]
       return { name, ...(label !== undefined && { label }), description }
     })
+}
+
+/**
+ * The register wire's `agent.uses`: the abilities the foundation's tools use, each once, sorted.
+ *
+ * @param {Object<string, object>} tools - `{ <name>: declaration }` (`schema._tools`)
+ * @returns {string[]}
+ */
+export function usesOnTheWire(tools) {
+  return [...new Set(Object.values(tools || {}).map((tool) => tool?.uses).filter((uses) => typeof uses === 'string'))].sort()
 }

@@ -6,7 +6,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildToolMap, ownToolFiles, toolsOnTheWire } from '../src/foundation/tools.js'
+import { buildToolMap, ownToolFiles, toolsOnTheWire, usesOnTheWire } from '../src/foundation/tools.js'
 import { buildRegistryPackage } from '../src/uwx/registry-package.js'
 
 let SRC
@@ -59,6 +59,21 @@ describe('src/tools/', () => {
     expect((await buildToolMap(SRC).catch((e) => e)).message).toContain('already declares the tool `a`')
   })
 
+  it('a tool may name the ability it uses, and make its input_schema when called', async () => {
+    w('draw_picture.js', "export default { description: 'Draws.', uses: 'pictures', input_schema: async () => ({ type: 'object' }), run: async () => 'drawn' }\n")
+    const map = await buildToolMap(SRC)
+    expect(map.draw_picture.uses).toBe('pictures')
+    expect(typeof map.draw_picture.input_schema).toBe('function')
+  })
+
+  it('refuses a uses that is not an ability\'s name', async () => {
+    w('a.json', JSON.stringify({ description: 'd', uses: ['pictures'] }))
+    w('b.json', JSON.stringify({ description: 'd', uses: 'Pictures and more' }))
+    const err = await buildToolMap(SRC).catch((e) => e)
+    expect(err.message).toContain('a.json: `uses`')
+    expect(err.message).toContain('b.json: `uses`')
+  })
+
   it('a name the file states, when it agrees, is fine', async () => {
     w('draft_course.json', JSON.stringify({ name: 'draft_course', description: 'd' }))
     expect(Object.keys(await buildToolMap(SRC))).toEqual(['draft_course'])
@@ -83,6 +98,25 @@ describe('agent.tools on the register wire', () => {
       ],
     })
     expect(JSON.stringify(foundation(doc).schema)).not.toContain('_tools')
+  })
+
+  it('carries the abilities the tools use as agent.uses, each once, sorted, and never a tool\'s uses', () => {
+    const doc = buildRegistryPackage({
+      schema: schema({
+        draw_picture: { description: 'Draws.', uses: 'pictures' },
+        sketch: { description: 'Sketches.', uses: 'pictures' },
+        draft_course: { description: 'Drafts.' },
+      }),
+    })
+    expect(foundation(doc).agent).toEqual({
+      tools: [
+        { name: 'draft_course', description: 'Drafts.' },
+        { name: 'draw_picture', description: 'Draws.' },
+        { name: 'sketch', description: 'Sketches.' },
+      ],
+      uses: ['pictures'],
+    })
+    expect(usesOnTheWire({ t: { description: 'd' } })).toEqual([])
   })
 
   it('toolsOnTheWire drops input_schema even if a schema.json held one', () => {

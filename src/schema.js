@@ -1479,13 +1479,14 @@ export async function buildSchema(srcDir, derivedSupports = null, { strict = tru
   }
 
   // Its agent tools — every file in its `tools/` folder (`foundation/tools.js`): the name, label and
-  // description an owner chooses from. The tool's code and `input_schema` stay in the foundation.
+  // description an owner chooses from, and the ability a tool uses. The tool's code and
+  // `input_schema` stay in the foundation.
   // Editor-time: `_tools`, never on a page.
   const tools = {}
   {
     const { buildToolMap } = await import('./foundation/tools.js')
-    for (const [name, { label, description }] of Object.entries(await buildToolMap(srcDir))) {
-      tools[name] = { ...(label !== undefined && { label }), description }
+    for (const [name, { label, description, uses }] of Object.entries(await buildToolMap(srcDir))) {
+      tools[name] = { ...(label !== undefined && { label }), description, ...(uses !== undefined && { uses }) }
     }
   }
 
