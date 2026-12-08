@@ -104,6 +104,16 @@ describe('blueprint.yml — its shape', () => {
     expect(blueprintProblems(yaml.load(BLUEPRINT))).toEqual([])
   })
 
+  it("takes the members' agents as the backend checks them, and sends them as written", () => {
+    const agent = {
+      enabled: true,
+      limits: { site_month: 20000 },
+      agents: { instructor: { enabled: true, who: { teams: ['instructors'] }, tools: ['draft_course'], instructions: 'Help.', model: null } },
+    }
+    expect(blueprintProblems({ teams: { instructors: {} }, agent })).toEqual([])
+    expect(blueprintForWire({ agent }, '@acme').agent).toEqual(agent)
+  })
+
   it('an empty file says nothing yet, and is one', () => {
     makeSite({ blueprint: '# to fill in\n' })
     expect(readBlueprint(SITE)).toEqual({})
@@ -113,6 +123,7 @@ describe('blueprint.yml — its shape', () => {
   // Each line of the file's shape, refused by its key path — the path the backend's refusal names.
   const refused = [
     ['a key that is not one', { team: {} }, /`team` is not one of its keys/],
+    ['an agent section that is not a map', { agent: [] }, /`agent` is a map/],
     ['a sign-up that is neither', { signup: 'closed' }, /`signup` is `open` or `invite_only`/],
     ['teams that are not a map', { teams: ['sales'] }, /`teams` is a map of teams by id/],
     ['a team id with capitals', { teams: { Sales: {} } }, /`teams\.Sales`: a team's id is lowercase/],
@@ -166,7 +177,7 @@ describe('reading the file', () => {
 
   it('a file that is not a map is refused', () => {
     makeSite({ blueprint: '- signup\n' })
-    expect(() => readBlueprint(SITE)).toThrow(/blueprint\.yml is a map of `signup`, `teams`, `access`, `publicQueries` and `integrations`/)
+    expect(() => readBlueprint(SITE)).toThrow(/blueprint\.yml is a map of `signup`, `teams`, `access`, `publicQueries`, `integrations` and `agent`/)
   })
 
   it('⭐ an unquoted `@` key says to quote it — YAML names only the line', () => {

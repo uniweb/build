@@ -25,7 +25,7 @@ import { YAML_OPTIONS } from '../utils/yaml-schema.js'
 export const BLUEPRINT_FILE = 'blueprint.yml'
 
 /** What the file holds, in the order a pull writes it. */
-export const BLUEPRINT_KEYS = Object.freeze(['signup', 'teams', 'access', 'publicQueries', 'integrations'])
+export const BLUEPRINT_KEYS = Object.freeze(['signup', 'teams', 'access', 'publicQueries', 'integrations', 'agent'])
 
 /** The two keys whose entries are types. */
 export const TYPE_KEYS = Object.freeze(['access', 'publicQueries'])
@@ -208,6 +208,12 @@ export function blueprintProblems(blueprint) {
   if (blueprint.access !== undefined) found.push(...accessProblems(blueprint.access, teamIds))
   if (blueprint.publicQueries !== undefined) found.push(...publicQueryProblems(blueprint.publicQueries))
   if (blueprint.integrations !== undefined) found.push(...integrationProblems(blueprint.integrations))
+  // How the site's members' agents begin: the site's switch and month, and each agent's settings by
+  // its name. The backend checks it line by line, and names what it leaves out when it starts, an
+  // agent the site's foundations don't declare among them. Only its being a map is the file's.
+  if (blueprint.agent !== undefined && !isMap(blueprint.agent)) {
+    found.push(`\`agent\` is a map — \`agent: { enabled: true, agents: { tutor: { enabled: true, who: { teams: [learners] } } } }\` — not ${described(blueprint.agent)}.`)
+  }
   return found
 }
 
