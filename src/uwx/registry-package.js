@@ -35,11 +35,14 @@ import { parseOptionsRef } from '@uniweb/schemas/format'
 import { qualifyRef } from '@uniweb/schemas/refs'
 import { mappingInFull } from '../foundation/mappings.js'
 import { toolsOnTheWire, usesOnTheWire } from '../foundation/tools.js'
+import { agentsOnTheWire } from '../foundation/agents.js'
 
-/** The `agent` section: the tools, and `uses` where a tool names an ability. */
-function agentOnTheWire(tools) {
+/** The `agent` section: the tools, `uses` where a tool names an ability, and `agents` where the foundation declares them. */
+function agentOnTheWire(tools, agents) {
   const uses = usesOnTheWire(tools)
-  return { tools: toolsOnTheWire(tools), ...(uses.length && { uses }) }
+  const listed = toolsOnTheWire(tools)
+  const declared = agentsOnTheWire(agents)
+  return { ...(listed.length && { tools: listed }), ...(uses.length && { uses }), ...(declared.length && { agents: declared }) }
 }
 import { toDataSchemaDeclaration, optionsSectionPath } from './data-schema.js'
 import { checkFoundationName, checkRegistrationScope, splitFoundationName } from '../foundation-name.js'
@@ -131,9 +134,13 @@ export function buildRegistryPackage({ schema, foundationDir, scope, exporter, e
     ...(mappingRefs.length && { mappings: { refs: mappingRefs } }),
     ...(vendorRefs.length && { vendors: { refs: vendorRefs } }),
     // The agent tools its code offers, for an owner to choose from: names, labels and descriptions,
-    // never the code or `input_schema`, and the abilities they use, such as `pictures`, for the
-    // backend to ask its owner a key for (`foundation/tools.js`). Absent when it declares none.
-    ...(Object.keys(schema._tools || {}).length && { agent: agentOnTheWire(schema._tools) }),
+    // never the code or `input_schema`, the abilities they use, such as `pictures`, for the backend to
+    // ask its owner a key for (`foundation/tools.js`), and its agents, each with the tools it may use
+    // (`foundation/agents.js`). Absent when it declares neither, and so is each part it declares none of:
+    // agents that only talk still send `agents`, so the backend gives the foundation no other.
+    ...((Object.keys(schema._tools || {}).length || Object.keys(schema._agents || {}).length) && {
+      agent: agentOnTheWire(schema._tools, schema._agents),
+    }),
   }
 
   // Data schemas, then mappings, then compute files, then the foundation: a backend installs them in
@@ -384,7 +391,7 @@ function buildInfo(self, org, digest, runtime) {
 }
 
 // The foundation schema an editor reads: the whole renderable schema.json MINUS identity
-// and MINUS dataSchemas, _mappings, _compute and _tools (each registered as its own entity, or named by ref), shipped as one object the backend stores and serves, and never
+// and MINUS dataSchemas, _mappings, _compute, _tools and _agents (each registered as its own entity, or named by ref), shipped as one object the backend stores and serves, and never
 // reads into (custodian).
 //
 // ⭐ IN ITS NORMALIZED FORM — `schemaFormat: 3` (`@uniweb/schemas/foundation`, ruled
@@ -397,7 +404,7 @@ function buildInfo(self, org, digest, runtime) {
 // It throws for a `data:` value that cannot be normalized — an inline field map that is
 // not a valid data schema — naming the component and the key; the build warns of it first.
 function buildSchemaBlob(schema, org) {
-  const { dataSchemas: _ds, _mappings: _m, _compute: _v2, _tools: _t, ...rest } = schema
+  const { dataSchemas: _ds, _mappings: _m, _compute: _v2, _tools: _t, _agents: _a, ...rest } = schema
   // Every key hoisted into `info` is stripped here, so the wire carries each
   // fact ONCE. Two copies of one fact is a drift liability, and the copy inside
   // an opaque blob is the one nobody would think to update.

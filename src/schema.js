@@ -1490,6 +1490,21 @@ export async function buildSchema(srcDir, derivedSupports = null, { strict = tru
     }
   }
 
+  // Its agents — every file in its `agents/` folder (`foundation/agents.js`): each agent the owner
+  // admits, limits and instructs apart, and the tools it may use. None: one agent, every tool.
+  // Editor-time: `_agents`, never on a page.
+  let agents = {}
+  {
+    const { buildAgentMap } = await import('./foundation/agents.js')
+    const built = await buildAgentMap(srcDir, Object.keys(tools))
+    agents = built.agents
+    if (built.unlisted.length) {
+      console.warn(
+        `[uniweb] no agent in src/agents/ lists ${built.unlisted.map((t) => `\`${t}\``).join(', ')}, so no member can be offered ${built.unlisted.length === 1 ? 'it' : 'them'}.`
+      )
+    }
+  }
+
   // Discover layouts from src/layouts/
   const layouts = await discoverLayoutsInPath(srcDir)
   // The layout a page that names none renders with — the entry gets the same answer
@@ -1580,6 +1595,7 @@ export async function buildSchema(srcDir, derivedSupports = null, { strict = tru
     ...(Object.keys(mappings).length > 0 && { _mappings: mappings }),
     ...(Object.keys(compute).length > 0 && { _compute: compute }),
     ...(Object.keys(tools).length > 0 && { _tools: tools }),
+    ...(Object.keys(agents).length > 0 && { _agents: agents }),
     ...(Object.keys(layouts).length > 0 && { _layouts: layouts }),
     ...components,
   }
