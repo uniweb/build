@@ -177,7 +177,7 @@ describe('reading the file', () => {
 
   it('a file that is not a map is refused', () => {
     makeSite({ blueprint: '- signup\n' })
-    expect(() => readBlueprint(SITE)).toThrow(/blueprint\.yml is a map of `signup`, `teams`, `access`, `publicQueries`, `integrations` and `agent`/)
+    expect(() => readBlueprint(SITE)).toThrow(/blueprint\.yml is a map of `signup`, `teams`, `access`, `publicQueries`, `store`, `integrations` and `agent`/)
   })
 
   it('⭐ an unquoted `@` key says to quote it — YAML names only the line', () => {
@@ -667,6 +667,55 @@ describe('a team the backend keeps by condition — `joins`', () => {
     const declared = { types: new Set(['@acme/membership']) }
     expect(blueprintWarnings({ teams: { t: { joins: { holds: ['@/membership', '@/memebrship'] } } } }, { scope: '@acme', declared })).toEqual([
       expect.stringMatching(/^blueprint\.yml: `teams\.t\.joins\.holds` names `@\/memebrship`, a type none of this site's foundations declares/),
+    ])
+  })
+})
+
+// ⭐ What the solution sells [agreed with backend, 2026-12-09]: a hint for where the owner picks what
+// to sell, never a refusal at checkout. Types, since no record exists when a backend starts.
+describe('the types the solution sells — `store.sells`', () => {
+  const FILE = { store: { sells: ['@/course', '@std/pass'] } }
+
+  it('takes a list of types', () => {
+    expect(blueprintProblems(FILE)).toEqual([])
+  })
+
+  const refused = [
+    ['a `store` that is no map', ['@/course'], /`store` is a map/],
+    ['a key the store has not', { sells: ['@/course'], price: 10 }, /`store\.price` is not one of the store's keys/],
+    ['`sells` as one word', { sells: '@/course' }, /`store\.sells` is a list of the types the solution sells/],
+    ['`sells` with nothing in it', { sells: [] }, /`store\.sells` is a list of the types the solution sells/],
+    ['a name that is no type', { sells: ['course'] }, /`store\.sells` names no type/],
+    ['a type named twice', { sells: ['@/course', '@/course'] }, /`store\.sells` names `@\/course` twice/],
+  ]
+  for (const [what, store, message] of refused) {
+    it(`refuses ${what}`, () => {
+      expect(blueprintProblems({ store }).join('\n')).toMatch(message)
+    })
+  }
+
+  it('sends each type in full, and a pull writes the file back', () => {
+    const wire = blueprintForWire(FILE, '@acme')
+    expect(wire.store.sells).toEqual(['@acme/course', '@std/pass'])
+    expect(blueprintFromWire(wire, { scope: '@acme' })).toEqual(FILE)
+  })
+
+  it('keeps the spelling the file already gives', () => {
+    const local = { store: { sells: ['@acme/course'] } }
+    const wire = blueprintForWire(local, '@acme')
+    expect(blueprintFromWire(wire, { scope: '@acme', local })).toEqual(local)
+  })
+
+  it('warns of a type no foundation declares', () => {
+    const declared = { types: new Set(['@acme/course']) }
+    expect(blueprintWarnings({ store: { sells: ['@/course', '@/cuorse'] } }, { scope: '@acme', declared })).toEqual([
+      expect.stringMatching(/^blueprint\.yml: `store\.sells` names `@\/cuorse`, a type none of this site's foundations declares/),
+    ])
+  })
+
+  it('says a push sends an `@/x` as written while the foundation has no scope', () => {
+    expect(blueprintWarnings(FILE, { scope: null, declared: { types: null }, sending: true })).toEqual([
+      expect.stringMatching(/`store\.sells` names the foundation's own type `@\/course`, and the foundation has no scope yet/),
     ])
   })
 })

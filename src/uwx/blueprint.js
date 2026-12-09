@@ -13,6 +13,8 @@
  *     all: { sales: edit }             # a team, or members, to read or edit
  * publicQueries:                       # what visitors who are not signed in may read
  *   '@/vehicle': { whole: true, where: { status: { in: [available, pending] } } }
+ * store:                               # the types the solution sells, listed first where the
+ *   sells: ['@/vehicle']               # owner picks what to sell; a hint, never a refusal
  * integrations:                        # what a new backend starts connected to, by a mapping
  *   meta-catalog: { label: Meta catalog, mapping: '@/vehicle-to-meta', channel: feed, trigger: on_fetch, enabled: true }
  * ```
@@ -98,6 +100,7 @@ export function blueprintForWire(blueprint, scope) {
   for (const [key, value] of Object.entries(blueprint)) {
     if (TYPE_KEYS.includes(key) && isMap(value)) out[key] = qualifiedTypes(key, value, scope)
     else if (key === 'teams' && isMap(value)) out[key] = teamsNaming(value, (type) => qualifyRef(type, scope))
+    else if (key === 'store' && isMap(value)) out[key] = storeNaming(value, (type) => qualifyRef(type, scope))
     else if (key === 'integrations' && isMap(value)) {
       out[key] = mappingsNamed(value, (m) => qualifyRef(m, scope), (file) => qualifyRef(file, scope))
     }
@@ -120,6 +123,18 @@ function teamsNaming(teams, rename) {
       return [id, { ...team, joins }]
     })
   )
+}
+
+/** The store with the types it sells (`sells: [...]`) renamed by `rename`; nothing else moves. */
+function storeNaming(store, rename) {
+  if (!Array.isArray(store.sells)) return store
+  return { ...store, sells: store.sells.map((t) => (typeof t === 'string' ? rename(t) : t)) }
+}
+
+/** The types the store sells, in the file's spelling, with where each is named. */
+function soldTypes(store) {
+  if (!isMap(store) || !Array.isArray(store.sells)) return []
+  return store.sells.filter((type) => typeof type === 'string').map((type) => ({ type, at: 'store.sells' }))
 }
 
 /** The types each team's condition names, in the file's spelling, with where each is named. */
@@ -212,6 +227,11 @@ export function blueprintFromWire(wire, { scope = null, own = null, local = null
     if (key === 'teams' && isMap(value)) {
       const spelled = new Map(conditionTypes(local?.teams).map(({ type }) => [qualifyRef(type, scope), type]))
       out[key] = teamsNaming(value, (type) => spelled.get(type) ?? unresolveSelfScope(type, scope, own))
+      continue
+    }
+    if (key === 'store' && isMap(value)) {
+      const spelled = new Map(soldTypes(local?.store).map(({ type }) => [qualifyRef(type, scope), type]))
+      out[key] = storeNaming(value, (type) => spelled.get(type) ?? unresolveSelfScope(type, scope, own))
       continue
     }
     if (key === 'integrations' && isMap(value)) {
@@ -407,6 +427,21 @@ export function blueprintWarnings(blueprint, { scope, declared, sending = false 
       )
     }
   }
+  for (const { type, at } of soldTypes(blueprint.store)) {
+    if (!scoped && type.startsWith('@/') && sending) {
+      out.push(
+        `${BLUEPRINT_FILE}: \`${at}\` names the foundation's own type \`${type}\`, and the foundation has no scope yet, ` +
+          "so a push sends it as written — the backend never resolves an `@/x`. A foundation's scope is part " +
+          "of its name — `name: '@org/<name>'` in its main.js, which `uniweb register` writes."
+      )
+    }
+    if (declared?.types && !declared.types.has(qualifyRef(type, scope))) {
+      out.push(
+        `${BLUEPRINT_FILE}: \`${at}\` names \`${type}\`, a type none of this site's foundations declares, so a backend ` +
+          'started from this site leaves it out. Check the name against the foundation\'s data schemas.'
+      )
+    }
+  }
   for (const [id, line] of Object.entries(isMap(blueprint.integrations) ? blueprint.integrations : {})) {
     for (const key of MAPPING_KEYS) out.push(...mappingWarnings(line, id, key, { scoped, scope, declared, sending }))
     out.push(...vendorWarnings(line, id, { scoped, scope, declared, sending }))
@@ -552,7 +587,7 @@ export function refuseMisfitMappings(misfits) {
  */
 export async function siteBlueprintChecks(siteRoot, { scope = null, foundationDir, siteYml, primary, sending = false } = {}) {
   const blueprint = readBlueprint(siteRoot)
-  if (!isMap(blueprint) || ![...TYPE_KEYS, 'integrations'].some((key) => isMap(blueprint[key]) && Object.keys(blueprint[key]).length)) {
+  if (!isMap(blueprint) || ![...TYPE_KEYS, 'store', 'integrations'].some((key) => isMap(blueprint[key]) && Object.keys(blueprint[key]).length)) {
     return { warnings: [], misfits: [] }
   }
   const yml = siteYml ?? readSiteYml(siteRoot)

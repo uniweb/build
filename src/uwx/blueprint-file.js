@@ -25,7 +25,7 @@ import { YAML_OPTIONS } from '../utils/yaml-schema.js'
 export const BLUEPRINT_FILE = 'blueprint.yml'
 
 /** What the file holds, in the order a pull writes it. */
-export const BLUEPRINT_KEYS = Object.freeze(['signup', 'teams', 'access', 'publicQueries', 'integrations', 'agent'])
+export const BLUEPRINT_KEYS = Object.freeze(['signup', 'teams', 'access', 'publicQueries', 'store', 'integrations', 'agent'])
 
 /** The two keys whose entries are types. */
 export const TYPE_KEYS = Object.freeze(['access', 'publicQueries'])
@@ -43,6 +43,13 @@ const TEAM_KEYS = Object.freeze(['label', 'joins'])
  * exists when a backend starts; a condition on one record is set in the Admin App.
  */
 const JOIN_KINDS = Object.freeze(['holds'])
+/**
+ * The store's keys: `sells`, the types the solution sells — `store: { sells: ['@/course'] }`. A hint
+ * for where its owner picks what to sell, which lists these types first; nothing is refused at
+ * checkout for a type it doesn't name. A backend applies it once, when it starts, and the owner
+ * changes it in the Admin App after.
+ */
+const STORE_KEYS = Object.freeze(['sells'])
 
 /**
  * An integration line, as a backend takes it. Refused here exactly as a backend refuses it, and no
@@ -207,6 +214,7 @@ export function blueprintProblems(blueprint) {
   if (teams !== undefined) found.push(...teamProblems(teams))
   if (blueprint.access !== undefined) found.push(...accessProblems(blueprint.access, teamIds))
   if (blueprint.publicQueries !== undefined) found.push(...publicQueryProblems(blueprint.publicQueries))
+  if (blueprint.store !== undefined) found.push(...storeProblems(blueprint.store))
   if (blueprint.integrations !== undefined) found.push(...integrationProblems(blueprint.integrations))
   // How the site's members' agents begin: the site's switch and month, and each agent's settings by
   // its name. The backend checks it line by line, and names what it leaves out when it starts, an
@@ -277,6 +285,34 @@ function joinsProblems(at, joins) {
         )
       }
     }
+  }
+  return found
+}
+
+function storeProblems(store) {
+  if (!isMap(store)) {
+    return [`\`store\` is a map — \`store: { sells: ['@/course'] }\` — not ${described(store)}.`]
+  }
+  const found = []
+  for (const key of Object.keys(store)) {
+    if (!STORE_KEYS.includes(key)) found.push(`\`store.${key}\` is not one of the store's keys, which are ${listed(STORE_KEYS)}.`)
+  }
+  if (!('sells' in store)) return found
+  const sells = store.sells
+  if (!Array.isArray(sells) || !sells.length) {
+    found.push(`\`store.sells\` is a list of the types the solution sells — \`sells: ['@/course']\` — not ${described(sells)}.`)
+    return found
+  }
+  const seen = new Set()
+  for (const type of sells) {
+    if (typeof type !== 'string') {
+      found.push(`\`store.sells\` lists ${described(type)}: it names types, since no record exists when a backend starts.`)
+      continue
+    }
+    const problem = typeNameProblem('store.sells', type)
+    if (problem) found.push(problem)
+    else if (seen.has(type)) found.push(`\`store.sells\` names \`${type}\` twice.`)
+    seen.add(type)
   }
   return found
 }
