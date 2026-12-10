@@ -36,14 +36,56 @@ function warnFor(filePath) {
 }
 
 /**
- * Normalize route for filesystem path
- * Removes leading slash, replaces remaining slashes with path separators
+ * A route segment that is a parameter, as `@uniweb/core/route-match` reads one: `:` starts it,
+ * and a final `*` makes it the catch-all. A `:` anywhere else is text (`/Note:-a-thing`).
+ */
+const PARAM_SEGMENT = /^:([A-Za-z0-9_-]+)(\*)?$/
+
+/** A parameter segment written as a page directory names it: `[slug]`, or `[...path]` for `:path*`. */
+function asDirectoryName(segment) {
+  const param = PARAM_SEGMENT.exec(segment)
+  if (!param) return null
+  return param[2] ? `[...${param[1]}]` : `[${param[1]}]`
+}
+
+/**
+ * A page's route as a path under `pages/`, each parameter written as its page directory is
+ * named (`site/content-collector.js`): `/blog/:slug` is `blog/[slug]`, `/docs/:path*` is
+ * `docs/[...path]`. So a parametric page's translations sit where its own files do.
+ * ⛔ Until 2026-12-09 the route was written as it is, so they went under a directory named
+ * `:slug`, which no page directory is and Windows cannot create (`movedFreeformPath`).
+ *
  * @param {string} route - Page route (e.g., '/about/team')
  * @returns {string} Normalized path (e.g., 'about/team')
  */
 function normalizeRouteForPath(route) {
   if (route === '/') return ''
-  return route.replace(/^\//, '').replace(/\//g, '/')
+  return route
+    .replace(/^\//, '')
+    .split('/')
+    .map((segment) => asDirectoryName(segment) ?? segment)
+    .join('/')
+}
+
+/**
+ * Where a free-form translation at a retired path now belongs, or null: a parametric page's
+ * was under its route's parameter (`pages/blog/:slug/article.md`) until 2026-12-09, and is
+ * under its directory's name (`pages/blog/[slug]/article.md`, `normalizeRouteForPath`).
+ * Nothing reads the old one, so it is named with where to move it, and never judged orphaned:
+ * `prune --freeform` deletes what it is told is.
+ *
+ * @param {string} path - relative to the locale's free-form directory
+ * @returns {string|null}
+ */
+export function movedFreeformPath(path) {
+  if (typeof path !== 'string' || !path.startsWith('pages/')) return null
+  const segments = path.split('/')
+  let moved = false
+  for (let i = 1; i < segments.length - 1; i++) {
+    const name = asDirectoryName(segments[i])
+    if (name) [segments[i], moved] = [name, true]
+  }
+  return moved ? segments.join('/') : null
 }
 
 /**
@@ -275,7 +317,8 @@ export function parseFreeformPath(relativePath) {
 /**
  * Every path a section's free-form translation is read from, in the order the renderer
  * tries them (`loadFreeformTranslation`): `page-ids/<page id>/<section>.md` when the page
- * has an `id`, then `pages/<route>/<section>.md` (`pages/<section>.md` for the root page).
+ * has an `id`, then `pages/<route>/<section>.md` (`pages/<section>.md` for the root page),
+ * a parameter written as its directory names it (`normalizeRouteForPath`).
  *
  * ⭐ ONE LIST, for the loader and for whatever judges a translation file against the
  * site. ⛔ Until 2026-09-14 the orphan and stale check derived the first path alone
@@ -379,7 +422,8 @@ export function freeformSourceIndex(siteContent) {
   const canJudge = (path) =>
     typeof path === 'string' &&
     (path.startsWith('pages/') || path.startsWith('page-ids/')) &&
-    !unseen.has(dirname(path))
+    !unseen.has(dirname(path)) &&
+    !movedFreeformPath(path)
 
   return { validPaths, sourceHashes, places, canJudge }
 }

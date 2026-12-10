@@ -13,7 +13,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildLocalizedContent, computeSourceHash, discoverFreeformTranslations, freeformSourceIndex } from '../../src/i18n/index.js'
+import { buildLocalizedContent, buildFreeformPath, computeSourceHash, discoverFreeformTranslations, freeformPathsFor, freeformSourceIndex } from '../../src/i18n/index.js'
 
 let ROOT
 let warnings
@@ -213,5 +213,46 @@ describe('freeformSourceIndex', () => {
     // CONTROL — a page whose sections it does carry, and a subpage of the unseen one
     expect(canJudge('pages/about/gone.md')).toBe(true)
     expect(canJudge('pages/team/members/intro.md')).toBe(true)
+  })
+})
+
+// ⛔ A PARAMETRIC PAGE'S TRANSLATIONS WENT UNDER ITS ROUTE'S `:slug` until 2026-12-09: a
+// directory no page has, which Windows cannot create. They sit under its directory's name.
+describe('a page with a parameter in its route', () => {
+  const posts = () => ({
+    config: { name: 'T' },
+    pages: [
+      { route: '/blog/:slug', title: 'Post', sections: [section('article', 'The article')] },
+      { route: '/docs/:path*', title: 'Doc', sections: [section('body', 'The body')] },
+    ],
+  })
+
+  it('keeps its translations under its directory’s name, which the renderer reads', async () => {
+    w('dist/site-content.json', posts())
+    w('locales/freeform/es/pages/blog/[slug]/article.md', 'El artículo\n')
+    w('locales/freeform/es/pages/docs/[...path]/body.md', 'El cuerpo\n')
+    expect(freeformPathsFor({ stableId: 'article' }, { route: '/blog/:slug' })).toEqual(['pages/blog/[slug]/article.md'])
+    expect(buildFreeformPath({ stableId: 'body' }, { route: '/docs/:path*' })).toBe('pages/docs/[...path]/body.md')
+    await run()
+    const es = JSON.parse(readFileSync(join(ROOT, 'dist/es/site-content.json'), 'utf8'))
+    expect(JSON.stringify(es.pages[0].sections[0].content)).toContain('El artículo')
+    expect(JSON.stringify(es.pages[1].sections[0].content)).toContain('El cuerpo')
+    expect(orphaned()).toEqual([])
+  })
+
+  it('a `:` that starts no parameter is text, and stays in the path', () => {
+    expect(buildFreeformPath({ stableId: 'intro' }, { route: '/Note:-a-thing' })).toBe('pages/Note:-a-thing/intro.md')
+  })
+
+  it('one left under the route’s `:slug` is named with where it goes, and never called orphaned', async () => {
+    w('dist/site-content.json', posts())
+    w('locales/freeform/es/.manifest.json', {
+      'pages/blog/:slug/article.md': { hash: computeSourceHash(doc('The article')), recorded: '2025-01-28' },
+    })
+    await run()
+    expect(orphaned()).toEqual([])
+    expect(warnings.join('\n')).toContain('move it to es/pages/blog/[slug]/article.md')
+    // So `prune --freeform`, which deletes what it is told is orphaned, leaves it.
+    expect(freeformSourceIndex(posts()).canJudge('pages/blog/:slug/article.md')).toBe(false)
   })
 })

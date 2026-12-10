@@ -43,7 +43,8 @@ import {
   freeformPathsFor,
   freeformSourceIndex,
   buildFreeformRecordPath,
-  inPlacesReplaced
+  inPlacesReplaced,
+  movedFreeformPath
 } from './freeform.js'
 import {
   computeSourceHash,
@@ -662,6 +663,15 @@ async function warnAboutFreeformIssues(locale, freeformDir, siteContent, inSourc
     // judges. ⛔ Until 2026-10-27 each such translation was reported orphaned at every build.
     const orphaned = await getOrphanedTranslations(freeformDir, validPaths)
     for (const item of orphaned) {
+      // A parametric page's, at the path it had until 2026-12-09: nothing reads it there.
+      const moved = movedFreeformPath(item.path)
+      if (moved) {
+        console.warn(
+          `[i18n] Free-form translation not read: ${locale}/${item.path}. A page with a parameter in its ` +
+            `route keeps its translations under its directory's name: move it to ${locale}/${moved}`
+        )
+        continue
+      }
       if (!canJudge(item.path)) continue
       if (await inSource(item.path)) continue
       console.warn(`[i18n] Free-form translation orphaned: ${locale}/${item.path}`)
