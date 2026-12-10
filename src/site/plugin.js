@@ -488,6 +488,7 @@ export function siteContentPlugin(options = {}) {
   let localeTranslations = {} // Cache: { locale: translations }
   let recordTranslations = {} // Cache: { locale: record translations }
   let localesDir = 'locales' // Default, updated from site config
+  let watchTranslations = null // set by a watching dev server: watch the translations directory again
   let queriesConfig = null // Cached for watcher setup
   let resolvedPagesPath = null // Resolved from site.yml pagesDir or default
   let resolvedMountPaths = [] // Absolute dirs mounted under pages/ via site.yml paths:
@@ -600,6 +601,17 @@ export function siteContentPlugin(options = {}) {
   }
 
   /**
+   * The languages the site's pages are in besides its default, as `uniweb build` reads them
+   * (`localesToBuild`): those `site.yml` lists, or the translation files where it lists none. With
+   * those `publishLanguages:` leaves out, since what a build publishes is not what an author writes.
+   */
+  async function siteLanguages() {
+    const { readSiteConfig } = await import('./config.js')
+    const { locales, skipped, defaultLocale } = localesToBuild(readSiteConfig(resolvedSitePath), join(resolvedSitePath, localesDir))
+    return [...locales, ...skipped.filter((l) => l !== defaultLocale)]
+  }
+
+  /**
    * Get translated content for a locale
    *
    * Supports both hash-based (granular) and free-form (complete replacement) translations.
@@ -616,8 +628,11 @@ export function siteContentPlugin(options = {}) {
     const freeformDir = join(resolvedSitePath, localesDir, 'freeform', locale)
     const hasFreeform = existsSync(freeformDir)
 
-    // If no translations at all (neither hash-based nor free-form), return null
-    if (!hasTranslations && !hasFreeform) return null
+    // ⭐ A LANGUAGE THE SITE HAS GETS ITS PAGES, TRANSLATED OR NOT, as `uniweb build` makes them: a
+    // page with nothing translated yet shows its source's words. A translation file still makes a
+    // language here, as it did. ⛔ Until 2026-12-09 a language with no translation file yet was
+    // served the default language's content, so each of its pages was the runtime's not-found page.
+    if (!hasTranslations && !hasFreeform && !(await siteLanguages()).includes(locale)) return null
 
     // Use free-form enabled merge
     return mergeTranslations(siteContent, translations || {}, {
@@ -812,6 +827,7 @@ export function siteContentPlugin(options = {}) {
         if (siteContent.config?.i18n?.localesDir) {
           localesDir = siteContent.config.i18n.localesDir
         }
+        watchTranslations?.()
 
         // Clear translation cache on rebuild
         localeTranslations = {}
@@ -1045,6 +1061,53 @@ export function siteContentPlugin(options = {}) {
         // Track all watchers for cleanup
         const watchers = []
 
+        // ⭐ ONE WATCH OVER THE TRANSLATIONS, SET AGAIN WHENEVER THE DIRECTORY MAY HAVE CHANGED. A
+        // language's strings (`<lang>.json`), its records' (`records/`) and its free-form files
+        // (`freeform/`) are one recursive watch of the locales directory: set when the server starts,
+        // again when the site root's watch sees the directory come, go or be replaced, and when a
+        // collect reads another `i18n.localesDir` (`buildStart`). ⛔ Until 2026-12-09 each was watched
+        // only if it was there when the server started, and only free-form recursively, so what a first
+        // `uniweb i18n init`, a pull or a script wrote there was shown as the server first read it
+        // until it restarted, and a site's own `localesDir` was never watched.
+        let translationsWatcher = null
+        let watchedLocales = null
+        let translationsTimeout = null
+        const translationsChanged = () => {
+          if (translationsTimeout) clearTimeout(translationsTimeout)
+          translationsTimeout = setTimeout(() => {
+            translationsTimeout = null
+            console.log('[site-content] Translations changed, reloading...')
+            localeTranslations = {}
+            recordTranslations = {}
+            server.ws.send({ type: 'full-reload' })
+          }, 100)
+        }
+        watchTranslations = ({ changed = false } = {}) => {
+          const localesPath = resolve(resolvedSitePath, localesDir)
+          if (changed || localesPath !== watchedLocales || !translationsWatcher) {
+            translationsWatcher?.close()
+            translationsWatcher = null
+            watchedLocales = localesPath
+            if (existsSync(localesPath)) {
+              try {
+                translationsWatcher = watch(localesPath, { recursive: true }, translationsChanged)
+              } catch (err) {
+                console.warn(`[site-content] Could not watch ${localesPath}:`, err.message)
+              }
+            }
+          }
+          if (changed) translationsChanged()
+        }
+        watchTranslations()
+        watchers.push({
+          close: () => {
+            translationsWatcher?.close()
+            translationsWatcher = null
+            if (translationsTimeout) clearTimeout(translationsTimeout)
+            watchTranslations = null
+          },
+        })
+
         // Watch pages directory (resolved from site.yml pagesDir or default)
         if (existsSync(resolvedPagesPath)) {
           try {
@@ -1090,6 +1153,8 @@ export function siteContentPlugin(options = {}) {
         // not seen here. What each change redoes is `siteRootChange`.
         try {
           watchers.push(watch(resolvedSitePath, (eventType, filename) => {
+            // The translations directory came, went or was replaced (`watchTranslations`).
+            if (filename && filename === localesDir.split(/[\\/]/)[0]) return watchTranslations?.({ changed: true })
             const change = siteRootChange(filename)
             if (change === 'queries') scheduleRebuild(true)
             else if (change === 'records') scheduleRecordRebuild()
@@ -1130,65 +1195,6 @@ export function siteContentPlugin(options = {}) {
 
         // Store watchers for cleanup
         watcher = { close: () => watchers.forEach(w => w.close()) }
-      }
-
-      // Watch locales directory for translation changes
-      const localesPath = resolve(resolvedSitePath, localesDir)
-      const additionalWatchers = []
-
-      if (existsSync(localesPath)) {
-        try {
-          const localeWatcher = watch(localesPath, { recursive: false }, () => {
-            console.log('[site-content] Translation files changed, clearing cache...')
-            localeTranslations = {}
-            recordTranslations = {}
-            server.ws.send({ type: 'full-reload' })
-          })
-          additionalWatchers.push(localeWatcher)
-          console.log(`[site-content] Watching ${localesPath} for translation changes`)
-        } catch (err) {
-          // locales dir may not exist, that's ok
-        }
-
-        // Watch free-form translations directory
-        const freeformPath = resolve(localesPath, 'freeform')
-        if (existsSync(freeformPath)) {
-          try {
-            const freeformWatcher = watch(freeformPath, { recursive: true }, () => {
-              console.log('[site-content] Free-form translation changed, reloading...')
-              server.ws.send({ type: 'full-reload' })
-            })
-            additionalWatchers.push(freeformWatcher)
-            console.log(`[site-content] Watching ${freeformPath} for free-form translation changes`)
-          } catch (err) {
-            // freeform dir may not exist, that's ok
-          }
-        }
-
-        // Watch collection translations directory
-        const recordLocalesPath = resolve(localesPath, 'records')
-        if (existsSync(recordLocalesPath)) {
-          try {
-            const collWatcher = watch(recordLocalesPath, { recursive: false }, () => {
-              console.log('[site-content] Record translations changed, clearing cache...')
-              recordTranslations = {}
-              server.ws.send({ type: 'full-reload' })
-            })
-            additionalWatchers.push(collWatcher)
-            console.log(`[site-content] Watching ${recordLocalesPath} for record translation changes`)
-          } catch (err) {
-            // collections locales dir may not exist, that's ok
-          }
-        }
-      }
-
-      // Add additional watchers to cleanup
-      if (additionalWatchers.length > 0 && watcher) {
-        const originalClose = watcher.close
-        watcher.close = () => {
-          originalClose()
-          additionalWatchers.forEach(w => w.close())
-        }
       }
 
       // Serve content and SEO files
