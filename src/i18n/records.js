@@ -232,10 +232,10 @@ function derivesExcerpt(record, whole, dataSchema, config) {
 }
 
 /**
- * A record's handle — `$name`, which the build sets from the record's file (`slug:` or
- * its name). ⭐ Not `slug` alone: a record of a schema whose brief declares a `slug`
- * FIELD (`@std/article`) is delivered with that field at the top, and it need not be
- * the file's name, which is what the free-form tree and a translation's context use.
+ * A record's handle — `$name`, which the build sets from the record's file: its name, or a
+ * BibTeX entry's cite key (`record-file.js` refuses a `slug:`). ⭐ Not `slug` alone: a record of
+ * a schema whose brief declares a `slug` FIELD is delivered with that field at the top, and it
+ * need not be the file's name, which is what the free-form tree and a translation's context use.
  */
 function recordHandle(item) {
   return item.$name ?? item.slug ?? item.id ?? item.name ?? 'unknown'

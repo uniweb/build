@@ -28,10 +28,9 @@
  *   record files
  * - Parses frontmatter for record data (markdown), full YAML or JSON (data items),
  *   or BibTeX → CSL-JSON (bibliography items)
- * - Pure-data formats (YAML, JSON, BibTeX) accept either one record per file
- *   (mapping at the top, slug from filename) or many records per file (array
- *   at the top, each item carries its own slug; BibTeX always produces an
- *   array, with the cite key as slug). Multiple files in the same folder
+ * - A YAML or JSON file holds one record, a mapping named by the file
+ *   (`record-file.js` refuses a list or a `slug:`); a BibTeX file holds its
+ *   entries, each named by its cite key. Multiple files in the same folder
  *   merge — the loader flattens one level after collecting them.
  * - Converts markdown body to ProseMirror JSON
  * - Applies the query's fixed `where` and orders by its `sort`; its `limit` is
