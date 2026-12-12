@@ -336,6 +336,14 @@ describe('resolveSchemaRef — org scope resolution', () => {
     )
   }
 
+  // Name a package in a foundation's devDependencies, as installing it would.
+  const declareDevDependency = (srcDir, pkgName) => {
+    writeFileSync(
+      join(srcDir, 'package.json'),
+      JSON.stringify({ name: 'test-foundation', version: '1.0.0', devDependencies: { [pkgName]: '*' } })
+    )
+  }
+
   it("resolves '@org/name' from the org's '@org/schemas' package", async () => {
     installSchemaPackage(dir, '@acme/schemas', {
       person: { name: 'person', fields: { name: { type: 'string', required: true } } },
@@ -395,11 +403,33 @@ describe('resolveSchemaRef — org scope resolution', () => {
   it('a foundation that DOES install @uniweb/schemas gets its own copy, not ours', async () => {
     // Fallback, not redirect. Pinning and vendoring have to keep working, and the only
     // way to see the difference is to install a copy whose contents we would never ship.
+    declareDevDependency(dir, '@uniweb/schemas')
     installSchemaPackage(dir, '@uniweb/schemas', {
       article: { name: 'article', fields: { sentinel: { type: 'string' } } },
     })
     const out = await resolveSchemaRef('@std/article', { srcDir: dir })
     expect(out.fields.sentinel).toEqual({ type: 'string' })
+  })
+
+  it("reads no copy of @uniweb/schemas the foundation doesn't declare, such as one an enclosing directory holds", async () => {
+    // Node's lookup walks past the foundation into every enclosing node_modules. A copy
+    // found there is one nobody chose for this foundation, and its definitions would meet
+    // the build's own rules: a newer one is refused, an unreleased one built as published.
+    const foundation = join(dir, 'project', 'foundation')
+    mkdirSync(foundation, { recursive: true })
+    writeFileSync(join(foundation, 'package.json'), JSON.stringify({ name: 'f', version: '1.0.0' }))
+    installSchemaPackage(dir, '@uniweb/schemas', {
+      article: { name: 'article', fields: { sentinel: { type: 'string' } } },
+    })
+    const out = await resolveSchemaRef('@std/article', { srcDir: foundation })
+    expect(out.name).toBe('article')
+    expect(JSON.stringify(out)).not.toContain('sentinel')
+
+    // CONTROL: the same layout, the package declared, reads that copy, so the lookup does
+    // reach it and the assertion above is not vacuous.
+    declareDevDependency(foundation, '@uniweb/schemas')
+    const declared = await resolveSchemaRef('@std/article', { srcDir: foundation })
+    expect(declared.fields.sentinel).toEqual({ type: 'string' })
   })
 
   it("rejects '@uniweb/<name>' as the reserved system namespace, pointing to '@std'", async () => {
@@ -464,6 +494,7 @@ describe('resolveSchemaRef — org scope resolution', () => {
   })
 
   it("prefers the foundation's own '@uniweb/schemas' — a fallback, not a redirect", async () => {
+    declareDevDependency(dir, '@uniweb/schemas')
     installSchemaPackage(dir, '@uniweb/schemas', {
       person: { name: 'person', fields: { marker: { type: 'string' } } },
     })

@@ -41,7 +41,7 @@
 
 import { workspaceTypeFiles } from './foundation/shared-types.js'
 import { readFile } from 'node:fs/promises'
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve, isAbsolute, extname, basename } from 'node:path'
 import { dataRefOf } from '@uniweb/core/data-keys'
 import { SYSTEM_RECORD_SCHEMAS } from '@uniweb/schemas/system'
@@ -662,9 +662,17 @@ async function loadSchemaFile(filePath) {
  * resolution is already carrying is a requirement with nothing behind it, so
  * when the foundation has no copy we fall back to ours.
  *
- * ⚠️ A FALLBACK, NOT A REDIRECT. A foundation that installs `@uniweb/schemas`
- * still gets its own — pinning and vendoring keep working — and `@org`
- * behaviour does not change at all.
+ * ⚠️ A FALLBACK, NOT A REDIRECT. A foundation that declares `@uniweb/schemas`
+ * in its package.json still gets its own — pinning and vendoring keep working —
+ * and `@org` behaviour does not change at all.
+ *
+ * ⛔ DECLARED, NOT MERELY RESOLVABLE. Node's lookup walks past the project into
+ * any enclosing directory's node_modules, so a foundation that declares nothing
+ * could read a copy it never chose (a framework checkout linked at the root of
+ * a larger workspace, say), while the rules that read the definitions,
+ * `@uniweb/schemas/format` above, are the build's own copy. A definition from
+ * one version then meets the rules of another: a standard schema a newer copy
+ * holds is refused, and an unreleased one is built as if it were published.
  *
  * ⛔ AND IT THROWS RATHER THAN DEGRADING. Neighbouring code soft-skips a schema
  * it cannot resolve (a collection falls back to delivery-only), which is right
@@ -673,6 +681,9 @@ async function loadSchemaFile(filePath) {
  * that merely appears not to exist.
  */
 async function resolveScopedSchema(pkg, name, srcDir) {
+  if (pkg === SCOPE_PACKAGE.std && !declaresPackage(srcDir, pkg)) {
+    return readNamedSchema(await loadOwnStandardSchemas(pkg), name)
+  }
   const req = createRequire(join(srcDir, 'package.json'))
   let entry
   try {
@@ -686,6 +697,19 @@ async function resolveScopedSchema(pkg, name, srcDir) {
     )
   }
   return readNamedSchema(await import(pathToFileURL(entry).href), name)
+}
+
+/** Whether the foundation's package.json names `pkg` in any of its dependency lists. */
+function declaresPackage(srcDir, pkg) {
+  let manifest
+  try {
+    manifest = JSON.parse(readFileSync(join(srcDir, 'package.json'), 'utf8'))
+  } catch {
+    return false
+  }
+  return ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'].some(
+    (list) => manifest?.[list]?.[pkg] != null
+  )
 }
 
 /** Pull one named schema out of a loaded schemas package. */
