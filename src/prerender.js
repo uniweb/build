@@ -481,8 +481,8 @@ export function expandDynamicPages(pages, fetched, onProgress = () => {}, stats 
         }
 
         // The record names the page by the rule the SPA and the search index read
-        // (`recordTitle`: `title`, `name`, then its handle). ⛔ Until 2026-09-14 this read
-        // `title` alone, so a person record's page kept the template's own title.
+        // (`recordTitle`). ⛔ Until 2026-09-14 this read `title` alone, so a person record's
+        // page kept the template's own title.
         const title = recordTitle(item)
         if (title) concretePage.title = title
         // Described by the SPA's rule too (`recordDescription`): text only. ⛔ Until 2026-11-06 a
