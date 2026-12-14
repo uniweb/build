@@ -361,13 +361,16 @@ function addProblems(at, add, teamIds) {
 
 function allProblems(at, all, teamIds) {
   if (!isMap(all)) {
-    return [`\`${at}\` is a map of teams, or \`members\`, to \`read\` or \`edit\` — \`all: { sales: edit }\` — not ${described(all)}.`]
+    return [`\`${at}\` is a map of teams, or \`members\`, to \`read\` or \`edit\`, or a team to \`admin\` — \`all: { sales: edit }\` — not ${described(all)}.`]
   }
   const found = []
   for (const [who, level] of Object.entries(all)) {
     if (who !== MEMBERS && teamIds && !teamIds.has(who)) {
       found.push(`\`${at}.${who}\` is neither one of \`teams\` nor \`members\`, every member.`)
     }
+    // A team may administer every entry of the type; the floor every member stands on holds no
+    // `admin` (the blueprint contract §3.1).
+    if (level === 'admin' && who !== MEMBERS) continue
     if (!LEVELS.includes(level)) found.push(levelProblem(`${at}.${who}`, level))
   }
   return found
@@ -375,8 +378,8 @@ function allProblems(at, all, teamIds) {
 
 function levelProblem(at, level) {
   if (level === 'view') return `\`${at}\` is \`view\`: the level that reads every entry is \`read\`.`
-  if (level === 'admin') return `\`${at}\` is \`admin\`, which deletes, and a blueprint gives \`read\` or \`edit\`.`
-  return `\`${at}\` is \`read\` or \`edit\` — not ${described(level)}.`
+  if (level === 'admin') return `\`${at}\` is \`admin\`, which every member would hold: \`members\` gets \`read\` or \`edit\`, and a team may get \`admin\`.`
+  return `\`${at}\` is \`read\` or \`edit\`, or a team's \`admin\` — not ${described(level)}.`
 }
 
 function publicQueryProblems(queries) {

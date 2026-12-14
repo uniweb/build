@@ -140,7 +140,7 @@ describe('blueprint.yml — its shape', () => {
     ['`add` naming a team the file does not found', { teams: {}, access: { '@/x': { add: ['sales'] } } }, /`access\.@\/x\.add` names `sales`, which is not one of `teams`/],
     ['`all` naming no team', { teams: {}, access: { '@/x': { all: { sales: 'read' } } } }, /`access\.@\/x\.all\.sales` is neither one of `teams` nor `members`/],
     ['the old `view`', { access: { '@/x': { all: { members: 'view' } } } }, /`access\.@\/x\.all\.members` is `view`: the level that reads every entry is `read`/],
-    ['`admin`, which deletes', { access: { '@/x': { all: { members: 'admin' } } } }, /is `admin`, which deletes/],
+    ['`admin` for every member', { access: { '@/x': { all: { members: 'admin' } } } }, /`access\.@\/x\.all\.members` is `admin`, which every member would hold/],
     ['a public query that says nothing of `whole`', { publicQueries: { '@/x': { where: { a: 1 } } } }, /`publicQueries\.@\/x` says nothing of `whole`/],
     ['`whole` as a word', { publicQueries: { '@/x': { whole: 'yes' } } }, /`publicQueries\.@\/x\.whole` is the text `yes`.*Write `whole: true`/],
     ['a public query key that is not one', { publicQueries: { '@/x': { whole: false, page: 2 } } }, /`publicQueries\.@\/x\.page` is not one of a public query's keys/],
@@ -151,6 +151,10 @@ describe('blueprint.yml — its shape', () => {
       expect(() => refuseUnreadableBlueprint(blueprint)).toThrow(message)
     })
   }
+
+  it('⭐ takes a team\'s `admin` over every entry of a type', () => {
+    expect(blueprintProblems({ teams: { board: {} }, access: { '@/x': { all: { board: 'admin', members: 'read' } } } })).toEqual([])
+  })
 
   it("⭐ leaves a public query's set to the backend: a sort with no limit, any where, any limit", () => {
     expect(
