@@ -724,6 +724,42 @@ describe('the types the solution sells — `store.sells`', () => {
   })
 })
 
+// ⭐ One offering at a time [tianyu, 2026-12-14, with backend]: a buyer holds at most one offering
+// of each type `one_of` names, and buying another changes their subscription at its period's end.
+describe('the types a buyer holds one of — `store.one_of`', () => {
+  const FILE = { store: { sells: ['@/level'], one_of: ['@/level', '@std/pass'] } }
+
+  it('takes a list of types, with or without `sells`', () => {
+    expect(blueprintProblems(FILE)).toEqual([])
+    expect(blueprintProblems({ store: { one_of: ['@/level'] } })).toEqual([])
+  })
+
+  const refused = [
+    ['`one_of` as one word', { one_of: '@/level' }, /`store\.one_of` is a list of the types a buyer holds at most one offering of/],
+    ['`one_of` with nothing in it', { one_of: [] }, /`store\.one_of` is a list of the types a buyer holds/],
+    ['a name that is no type', { one_of: ['level'] }, /`store\.one_of` names no type/],
+    ['a type named twice', { one_of: ['@/level', '@/level'] }, /`store\.one_of` names `@\/level` twice/],
+  ]
+  for (const [what, store, message] of refused) {
+    it(`refuses ${what}`, () => {
+      expect(blueprintProblems({ store }).join('\n')).toMatch(message)
+    })
+  }
+
+  it('sends each type in full, and a pull writes the file back', () => {
+    const wire = blueprintForWire(FILE, '@acme')
+    expect(wire.store).toEqual({ sells: ['@acme/level'], one_of: ['@acme/level', '@std/pass'] })
+    expect(blueprintFromWire(wire, { scope: '@acme' })).toEqual(FILE)
+  })
+
+  it('warns of a type no foundation declares', () => {
+    const declared = { types: new Set(['@acme/level']) }
+    expect(blueprintWarnings({ store: { one_of: ['@/level', '@/lvel'] } }, { scope: '@acme', declared })).toEqual([
+      expect.stringMatching(/^blueprint\.yml: `store\.one_of` names `@\/lvel`, a type none of this site's foundations declares/),
+    ])
+  })
+})
+
 // ⭐ A line's mapping fits its channel [Diego, 2026-11-28: "yes, have the push refuse a mismatched
 // mapping"]: a feed serves an outbound `list`, an email or http line sends an outbound `document`, a
 // hook writes what the other system posts through an inbound `list`. A push and a build refuse a

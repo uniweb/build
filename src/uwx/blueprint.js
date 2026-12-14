@@ -15,6 +15,7 @@
  *   '@/vehicle': { whole: true, where: { status: { in: [available, pending] } } }
  * store:                               # the types the solution sells, listed first where the
  *   sells: ['@/vehicle']               # owner picks what to sell; a hint, never a refusal
+ *   one_of: ['@/vehicle']              # a buyer holds at most one offering of each type
  * integrations:                        # what a new backend starts connected to, by a mapping
  *   meta-catalog: { label: Meta catalog, mapping: '@/vehicle-to-meta', channel: feed, trigger: on_fetch, enabled: true }
  * ```
@@ -125,16 +126,24 @@ function teamsNaming(teams, rename) {
   )
 }
 
-/** The store with the types it sells (`sells: [...]`) renamed by `rename`; nothing else moves. */
+/** The store's lists of types. */
+const STORE_LISTS = Object.freeze(['sells', 'one_of'])
+
+/** The store with the types its lists name (`sells`, `one_of`) renamed by `rename`; nothing else moves. */
 function storeNaming(store, rename) {
-  if (!Array.isArray(store.sells)) return store
-  return { ...store, sells: store.sells.map((t) => (typeof t === 'string' ? rename(t) : t)) }
+  const out = { ...store }
+  for (const key of STORE_LISTS) {
+    if (Array.isArray(store[key])) out[key] = store[key].map((t) => (typeof t === 'string' ? rename(t) : t))
+  }
+  return out
 }
 
-/** The types the store sells, in the file's spelling, with where each is named. */
+/** The types the store's lists name, in the file's spelling, with where each is named. */
 function soldTypes(store) {
-  if (!isMap(store) || !Array.isArray(store.sells)) return []
-  return store.sells.filter((type) => typeof type === 'string').map((type) => ({ type, at: 'store.sells' }))
+  if (!isMap(store)) return []
+  return STORE_LISTS.flatMap((key) =>
+    Array.isArray(store[key]) ? store[key].filter((type) => typeof type === 'string').map((type) => ({ type, at: `store.${key}` })) : []
+  )
 }
 
 /** The types each team's condition names, in the file's spelling, with where each is named. */

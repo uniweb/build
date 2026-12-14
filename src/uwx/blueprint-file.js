@@ -44,12 +44,22 @@ const TEAM_KEYS = Object.freeze(['label', 'joins'])
  */
 const JOIN_KINDS = Object.freeze(['holds'])
 /**
- * The store's keys: `sells`, the types the solution sells — `store: { sells: ['@/course'] }`. A hint
- * for where its owner picks what to sell, which lists these types first; nothing is refused at
- * checkout for a type it doesn't name. A backend applies it once, when it starts, and the owner
- * changes it in the Admin App after.
+ * The store's keys, each a list of types, since no record exists when a backend starts:
+ *
+ * - `sells`, the types the solution sells — `store: { sells: ['@/course'] }`. A hint for where its
+ *   owner picks what to sell, which lists these types first; nothing is refused at checkout for a
+ *   type it doesn't name.
+ * - `one_of`, the types a buyer holds at most one offering of — `one_of: ['@/membership-level']`.
+ *   Buying another of the same type changes their subscription at the end of its period.
+ *
+ * A backend applies them once, when it starts, and the owner changes them in the Admin App after.
  */
-const STORE_KEYS = Object.freeze(['sells'])
+const STORE_KEYS = Object.freeze(['sells', 'one_of'])
+/** What each of the store's lists holds, in a refusal's words. */
+const STORE_LISTS = Object.freeze({
+  sells: "the types the solution sells — `sells: ['@/course']`",
+  one_of: "the types a buyer holds at most one offering of — `one_of: ['@/course']`",
+})
 
 /**
  * An integration line, as a backend takes it. Refused here exactly as a backend refuses it, and no
@@ -297,21 +307,22 @@ function storeProblems(store) {
   for (const key of Object.keys(store)) {
     if (!STORE_KEYS.includes(key)) found.push(`\`store.${key}\` is not one of the store's keys, which are ${listed(STORE_KEYS)}.`)
   }
-  if (!('sells' in store)) return found
-  const sells = store.sells
-  if (!Array.isArray(sells) || !sells.length) {
-    found.push(`\`store.sells\` is a list of the types the solution sells — \`sells: ['@/course']\` — not ${described(sells)}.`)
-    return found
-  }
+  for (const key of STORE_KEYS) if (key in store) found.push(...storeListProblems(`store.${key}`, store[key], STORE_LISTS[key]))
+  return found
+}
+
+function storeListProblems(at, types, what) {
+  if (!Array.isArray(types) || !types.length) return [`\`${at}\` is a list of ${what} — not ${described(types)}.`]
+  const found = []
   const seen = new Set()
-  for (const type of sells) {
+  for (const type of types) {
     if (typeof type !== 'string') {
-      found.push(`\`store.sells\` lists ${described(type)}: it names types, since no record exists when a backend starts.`)
+      found.push(`\`${at}\` lists ${described(type)}: it names types, since no record exists when a backend starts.`)
       continue
     }
-    const problem = typeNameProblem('store.sells', type)
+    const problem = typeNameProblem(at, type)
     if (problem) found.push(problem)
-    else if (seen.has(type)) found.push(`\`store.sells\` names \`${type}\` twice.`)
+    else if (seen.has(type)) found.push(`\`${at}\` names \`${type}\` twice.`)
     seen.add(type)
   }
   return found
