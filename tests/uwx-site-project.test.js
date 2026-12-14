@@ -626,7 +626,7 @@ describe('siteInfoToConfig — round-trip against the real producer', () => {
     mkdirSync(src, { recursive: true })
     writeFileSync(
       join(src, 'site.yml'),
-      "name: Round Trip\nfoundation: '@acme/base@2.0.0'\nlanguages:\n  - en\n  - fr\ndefaultLanguage: en\nbase: /app/\nkeywords:\n  - marketing\n  - docs\nseo:\n  image: /og-default.png\n  ogTitle: Round Trip Social\n"
+      "name: Round Trip\nfoundation: '@acme/base@2.0.0'\nlanguages:\n  - en\n  - fr\ndefaultLanguage: en\nbase: /app/\nkeywords:\n  - marketing\n  - docs\nseo:\n  image: /og-default.png\n  ogTitle: Round Trip Social\n  verification:\n    google-site-verification: abc-123\n    hub-site-verification:\n      - first\n      - second\n"
     )
     writeFileSync(join(src, 'theme.yml'), 'vars:\n  accent: blue\n')
     writeFileSync(join(src, 'head.html'), '<link rel="icon" href="/f.ico">\n')
@@ -646,7 +646,12 @@ describe('siteInfoToConfig — round-trip against the real producer', () => {
       defaultLanguage: 'en',
       base: '/app/',
       keywords: ['marketing', 'docs'], // localized list survives produce → project
-      seo: { image: '/og-default.png', ogTitle: 'Round Trip Social' }, // verbatim social/SEO block
+      // verbatim social/SEO block, its verification codes included
+      seo: {
+        image: '/og-default.png',
+        ogTitle: 'Round Trip Social',
+        verification: { 'google-site-verification': 'abc-123', 'hub-site-verification': ['first', 'second'] },
+      },
     })
     expect(yaml.load(readFileSync(join(dest, 'theme.yml'), 'utf8'))).toEqual({ vars: { accent: 'blue' } })
     expect(readFileSync(join(dest, 'head.html'), 'utf8')).toBe('<link rel="icon" href="/f.ico">\n')
