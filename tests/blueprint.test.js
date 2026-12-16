@@ -144,7 +144,11 @@ describe('blueprint.yml — its shape', () => {
     ['a public query that says nothing of `whole`', { publicQueries: { '@/x': { where: { a: 1 } } } }, /`publicQueries\.@\/x` says nothing of `whole`/],
     ['`whole` as a word', { publicQueries: { '@/x': { whole: 'yes' } } }, /`publicQueries\.@\/x\.whole` is the text `yes`.*Write `whole: true`/],
     ['a public query key that is not one', { publicQueries: { '@/x': { whole: false, page: 2 } } }, /`publicQueries\.@\/x\.page` is not one of a public query's keys/],
-    ['a public query that is not a map', { publicQueries: { '@/x': true } }, /`publicQueries\.@\/x` is a map that says at least `whole`/]
+    ['a public query that is not a map', { publicQueries: { '@/x': true } }, /`publicQueries\.@\/x` is a map that says at least `whole`/],
+    ['`owners_in` naming a team the file does not found', { teams: { board: {} }, publicQueries: { '@/x': { whole: false, owners_in: 'staff' } } }, /`publicQueries\.@\/x\.owners_in` names `staff`, which is not one of `teams`/],
+    ['`owners_in` in a file with no teams', { publicQueries: { '@/x': { whole: false, owners_in: 'staff' } } }, /`publicQueries\.@\/x\.owners_in` names `staff`, which is not one of `teams`/],
+    ['`owners_in` naming members', { publicQueries: { '@/x': { whole: false, owners_in: 'members' } } }, /`publicQueries\.@\/x\.owners_in` names `members`.*leave `owners_in` out/],
+    ['`owners_in` as a list', { teams: { a: {}, b: {} }, publicQueries: { '@/x': { whole: false, owners_in: ['a', 'b'] } } }, /`publicQueries\.@\/x\.owners_in` is one team's id/]
   ]
   for (const [what, blueprint, message] of refused) {
     it(`refuses ${what}, by its key`, () => {
@@ -165,6 +169,22 @@ describe('blueprint.yml — its shape', () => {
         }
       })
     ).toEqual([])
+  })
+
+  it("⭐ takes a public query's `owners_in`, and sends it and pulls it back as written", () => {
+    const file = {
+      teams: { 'members-in-good-standing': { label: 'Members in good standing', joins: { holds: ['@/memberships-level'] } } },
+      publicQueries: { '@/memberships-listing': { whole: false, owners_in: 'members-in-good-standing', where: { a: { eq: true } } } }
+    }
+    expect(blueprintProblems(file)).toEqual([])
+    const wire = blueprintForWire(file, '@acme')
+    expect(wire.publicQueries).toEqual({ '@acme/memberships-listing': file.publicQueries['@/memberships-listing'] })
+    expect(blueprintFromWire(wire, { scope: '@acme' })).toEqual(file)
+  })
+
+  it('says a refused `teams` once, not again at an `owners_in` naming it', () => {
+    const found = blueprintProblems({ teams: ['staff'], publicQueries: { '@/x': { whole: false, owners_in: 'staff' } } })
+    expect(found).toHaveLength(1)
   })
 
   it('says one mistake once: a team it refuses is not refused again at each line naming it', () => {

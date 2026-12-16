@@ -33,7 +33,12 @@ export const TYPE_KEYS = Object.freeze(['access', 'publicQueries'])
 const SIGNUP = Object.freeze(['open', 'invite_only'])
 const LEVELS = Object.freeze(['read', 'edit'])
 const ACCESS_KEYS = Object.freeze(['add', 'all'])
-const QUERY_KEYS = Object.freeze(['whole', 'where', 'sort', 'limit'])
+/**
+ * A public query's keys. `owners_in` names one of the file's `teams`: the set is then only the
+ * entries whose owner is now in that team, such as a "find a member" page of current members. It
+ * narrows what the site owner publishes, never who may read, and changes no entry.
+ */
+const QUERY_KEYS = Object.freeze(['whole', 'where', 'sort', 'limit', 'owners_in'])
 const TEAM_KEYS = Object.freeze(['label', 'joins'])
 /**
  * A team's condition: who the backend keeps in it, by what they hold — `joins: { holds: ['@/membership'] }`
@@ -223,7 +228,9 @@ export function blueprintProblems(blueprint) {
   const teamIds = isMap(teams) ? new Set(Object.keys(teams)) : null
   if (teams !== undefined) found.push(...teamProblems(teams))
   if (blueprint.access !== undefined) found.push(...accessProblems(blueprint.access, teamIds))
-  if (blueprint.publicQueries !== undefined) found.push(...publicQueryProblems(blueprint.publicQueries))
+  if (blueprint.publicQueries !== undefined) // A file with no `teams` founds none for `owners_in` to name; one whose `teams` is refused is
+    // said once, there.
+    found.push(...publicQueryProblems(blueprint.publicQueries, teams === undefined ? new Set() : teamIds))
   if (blueprint.store !== undefined) found.push(...storeProblems(blueprint.store))
   if (blueprint.integrations !== undefined) found.push(...integrationProblems(blueprint.integrations))
   // How the site's members' agents begin: the site's switch and month, and each agent's settings by
@@ -393,7 +400,7 @@ function levelProblem(at, level) {
   return `\`${at}\` is \`read\` or \`edit\`, or a team's \`admin\` — not ${described(level)}.`
 }
 
-function publicQueryProblems(queries) {
+function publicQueryProblems(queries, teamIds) {
   if (!isMap(queries)) {
     return [`\`publicQueries\` is a map of types — \`publicQueries: { '@/vehicle': { whole: false } }\` — not ${described(queries)}.`]
   }
@@ -423,8 +430,21 @@ function publicQueryProblems(queries) {
           : `\`${at}.whole\` is true or false — not ${described(entry.whole)}.`
       )
     }
+    if ('owners_in' in entry) found.push(...ownersInProblems(`${at}.owners_in`, entry.owners_in, teamIds))
   }
   return found
+}
+
+/** A public query's `owners_in`: one team's id, of a team the file founds. */
+function ownersInProblems(at, team, teamIds) {
+  if (team === MEMBERS) {
+    return [`\`${at}\` names \`members\`, every signed-in account: leave \`owners_in\` out to list every owner's entries.`]
+  }
+  if (typeof team !== 'string') {
+    return [`\`${at}\` is one team's id — \`owners_in: members-in-good-standing\` — not ${described(team)}.`]
+  }
+  if (teamIds && !teamIds.has(team)) return [`\`${at}\` names \`${team}\`, which is not one of \`teams\`.`]
+  return []
 }
 
 function integrationProblems(integrations) {
