@@ -314,7 +314,12 @@ describe('github-pages adapter', () => {
       expect(yaml).toContain('UNIWEB_BASE: ${{ steps.pages.outputs.base_path }}/')
       expect(yaml).not.toContain('github.event.repository.name')
       // One configure-pages step, the one the build reads.
-      expect(yaml.split('actions/configure-pages@v5').length - 1).toBe(1)
+      expect(yaml.split('actions/configure-pages@').length - 1).toBe(1)
+    })
+
+    test('what public/ holds under a dot is deployed: the upload leaves it out unless told', async () => {
+      const result = await adapter.initCi({ site: { name: 'my-site', path: 'site' }, packageManager: 'pnpm' })
+      expect(result.files[0].content).toMatch(/upload-pages-artifact@v\d+\n\s+with:\n\s+path: site\/dist\n(\s+#.*\n)*\s+include-hidden-files: true/)
     })
 
     test('npm package manager produces an npm-shaped workflow (npx + npm ci)', async () => {
@@ -346,6 +351,13 @@ describe('github-pages adapter', () => {
         pnpmVersion: '10',
       })
       expect(result.files[0].content).toContain('version: 10')
+    })
+
+    test('⭐ names no pnpm version when package.json does: the action stops at two', async () => {
+      const yaml = (await adapter.initCi({ site: { name: 'my-site', path: 'site' }, packageManager: 'pnpm', pnpmVersion: null })).files[0].content
+      expect(yaml).toMatch(/pnpm\/action-setup@v\d+\n\s+- uses: actions\/setup-node/)
+      expect(yaml).not.toMatch(/^\s+version:/m)
+      expect(yaml).toContain('cache: pnpm')
     })
 
     test('without --domain: no CNAME file, and nothing guesses the base from the repo', async () => {

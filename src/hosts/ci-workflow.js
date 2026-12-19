@@ -18,7 +18,8 @@
  * @param {object} opts
  * @param {'pnpm'|'npm'} [opts.packageManager]
  * @param {string} [opts.nodeVersion]
- * @param {string} [opts.pnpmVersion]
+ * @param {string|null} [opts.pnpmVersion] — null when the project's package.json names its pnpm
+ *   (`packageManager`): the action reads it there, and stops at a `version:` beside it.
  * @param {boolean} [opts.checkout] — Include the checkout step (default true).
  * @returns {string} YAML fragment, no trailing newline.
  */
@@ -37,7 +38,7 @@
  * and asserts the emitted major matches `PNPM_VERSION` — i.e. the guard
  * lives at the boundary where the two values have to agree.
  */
-const FALLBACK_PNPM_VERSION = '11'
+const FALLBACK_PNPM_VERSION = '12'
 
 export function setupSteps({
   packageManager = 'pnpm',
@@ -46,7 +47,7 @@ export function setupSteps({
   checkout = true,
 } = {}) {
   const lines = []
-  if (checkout) lines.push('      - uses: actions/checkout@v4')
+  if (checkout) lines.push('      - uses: actions/checkout@v7')
 
   // The install command has to match the repo's lockfile: `npm ci` fails
   // outright without package-lock.json, and so does
@@ -54,23 +55,25 @@ export function setupSteps({
   // pass the WORKSPACE's package manager (detected from its lockfile),
   // not the one that happened to launch the CLI.
   if (packageManager === 'pnpm') {
-    lines.push('      - uses: pnpm/action-setup@v4')
-    lines.push('        with:')
-    lines.push(`          version: ${pnpmVersion}`)
-    lines.push('      - uses: actions/setup-node@v4')
+    lines.push('      - uses: pnpm/action-setup@v6')
+    if (pnpmVersion !== null) {
+      lines.push('        with:')
+      lines.push(`          version: ${pnpmVersion}`)
+    }
+    lines.push('      - uses: actions/setup-node@v7')
     lines.push('        with:')
     lines.push(`          node-version: '${nodeVersion}'`)
     lines.push('          cache: pnpm')
     lines.push('      - run: pnpm install --frozen-lockfile')
   } else if (packageManager === 'yarn') {
-    lines.push('      - uses: actions/setup-node@v4')
+    lines.push('      - uses: actions/setup-node@v7')
     lines.push('        with:')
     lines.push(`          node-version: '${nodeVersion}'`)
     lines.push('          cache: yarn')
     // Accepted by Yarn 1 and aliased to --immutable by Berry.
     lines.push('      - run: yarn install --frozen-lockfile')
   } else {
-    lines.push('      - uses: actions/setup-node@v4')
+    lines.push('      - uses: actions/setup-node@v7')
     lines.push('        with:')
     lines.push(`          node-version: '${nodeVersion}'`)
     lines.push('          cache: npm')

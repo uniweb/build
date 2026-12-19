@@ -274,9 +274,10 @@ const adapter = {
 
   deploy,
 
-  // `pnpmVersion` is the pnpm major for the generated CI. The CLI passes the
-  // authoritative value (versions.js::PNPM_VERSION); the default here is only a
-  // fallback for direct/test callers.
+  // `pnpmVersion` is the pnpm major for the generated CI, or null when the
+  // project's package.json names it. The CLI passes the authoritative value
+  // (versions.js::PNPM_VERSION); the default is only a fallback for direct/test
+  // callers.
   //
   // `target` picks what gets published:
   //   'site'       — the site's dist/ at the Pages root (the common case)
@@ -485,7 +486,7 @@ function renderWorkflow({ sitePath, packageManager, nodeVersion, pnpmVersion, do
   // Where GitHub serves the site, for the build to state its URLs on (`UNIWEB_ORIGIN`,
   // `UNIWEB_BASE`): the domain the developer named, at its root — or what GitHub reports.
   const pagesStep = domain
-    ? `      - uses: actions/configure-pages@v5
+    ? `      - uses: actions/configure-pages@v6
       - run: ${buildCmd}
         env:
           UNIWEB_ORIGIN: https://${domain}
@@ -493,7 +494,7 @@ function renderWorkflow({ sitePath, packageManager, nodeVersion, pnpmVersion, do
     : `      # GitHub reports where it serves the site: <owner>.github.io/<repo>, or a
       # custom domain set in Settings → Pages. The build states its URLs on that.
       - id: pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       - run: ${buildCmd}
         env:
           UNIWEB_ORIGIN: \${{ steps.pages.outputs.origin }}
@@ -526,11 +527,13 @@ jobs:
     steps:
 ${setup}
 ${pagesStep}
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: ${sitePath}/dist
+          # What public/ holds under a dot, such as .well-known/, is part of the site.
+          include-hidden-files: true
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 `
 }
 
