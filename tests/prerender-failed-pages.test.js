@@ -58,20 +58,20 @@ export const TwoReacts = () => { throw new Error('Invalid hook call. Hooks can o
 `
 }
 
-function project(pages, foundation = {}) {
+function project(pages, foundation = {}, notFound) {
   const root = mkdtempSync(join(tmpdir(), 'prerender-failed-'))
   const write = (rel, body) => {
     mkdirSync(join(root, rel, '..'), { recursive: true })
     writeFileSync(join(root, rel), typeof body === 'string' ? body : JSON.stringify(body))
   }
   write('site/dist/index.html', SHELL)
-  write('site/dist/site-content.json', { config: { name: 'T', defaultLanguage: 'en' }, theme: {}, pages })
+  write('site/dist/site-content.json', { config: { name: 'T', defaultLanguage: 'en' }, theme: {}, pages, ...(notFound ? { notFound } : {}) })
   write('foundation/dist/entry.js', foundationSource(foundation))
   return root
 }
 
-async function build(pages, foundation) {
-  const root = project(pages, foundation)
+async function build(pages, foundation, notFound) {
+  const root = project(pages, foundation, notFound)
   const written = (route) => existsSync(join(root, 'site/dist', route, 'index.html'))
   try {
     const result = await prerenderSite(join(root, 'site'), { foundationDir: join(root, 'foundation') })
@@ -118,6 +118,13 @@ describe('a page that fails to render', () => {
     expect(error.message).toContain('in the layout')
   })
 
+  it("⛔ is the site's 404 page as well: it was written empty until 2026-12-19, and nothing said so", async () => {
+    const { error } = await build([page('/', [section('Plain')])], {}, page('/404', [section('Breaks')]))
+    expect(error?.message).toContain("1 of 2 pages didn't render")
+    expect(error.message).toContain('in section type Breaks')
+    expect(error.message).toContain('on /404')
+  })
+
   it("says what to do about code that needs a browser, which a build hasn't got", async () => {
     const { error } = await build([page('/', [section('NeedsBrowser')])])
     expect(error.message).toContain('window is not defined')
@@ -132,6 +139,15 @@ describe('a build with nothing wrong', () => {
     expect(result.pages).toBe(2)
     expect(result.skipped).toEqual([])
     expect(written('/about')).toBe(true)
+  })
+
+  it('renders the 404 page, and counts no failure for one the browser can draw', async () => {
+    const drawn = await build([page('/', [section('Plain')])], {}, page('/404', [section('Plain')]))
+    expect(drawn.error).toBe(null)
+    expect(drawn.result.skipped).toEqual([])
+    const left = await build([page('/', [section('Plain')])], {}, page('/404', [section('TwoReacts')]))
+    expect(left.error).toBe(null)
+    expect(left.result.skipped).toEqual(['/404'])
   })
 
   it('leaves a page to the browser when the error says it can render there, and says which', async () => {

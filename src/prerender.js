@@ -1100,6 +1100,21 @@ export async function prerenderSite(siteDir, options = {}) {
     // fixed, so it is created once and asked per page.
     const renderer = createPageRenderer({ website: uniweb.activeWebsite, shell: htmlShell })
 
+    // What a render that stopped means for the build, the 404 page's included: left to the browser
+    // when the error says it can render there, else reported once every page has had its turn.
+    const notRendered = (route, page, { type, message }) => {
+      if (type === 'hooks' || type === 'null-component') {
+        console.warn(`  Skipped SSG for ${route} — ${message}. The page will render correctly client-side.`)
+        skippedPages.push(route)
+        return
+      }
+      // `?.`: a lockfile can hold an older runtime patch than this build's, and the report
+      // shouldn't turn into its own failure then.
+      const section = renderer.failingSection?.(page, message) ?? null
+      failedPages.push({ route, message, section })
+      onProgress(`  ✗ ${route}: ${message}`)
+    }
+
     // ⭐ The data step's two halves for this lane: a transport over the files this build has
     // already produced, and one cache for the whole run so an address every page asks for is read
     // once rather than once per page.
@@ -1261,20 +1276,7 @@ export async function prerenderSite(siteDir, options = {}) {
       const result = renderer.render(page, { fetchedData: carried, sectionData: true })
 
       if (result.outcome === 'failed') {
-        const { type, message } = result.error
-        if (type === 'hooks' || type === 'null-component') {
-          console.warn(
-            `  Skipped SSG for ${outputRoute} — ${message}. ` +
-            `The page will render correctly client-side.`
-          )
-          skippedPages.push(outputRoute)
-        } else {
-          // `?.`: a lockfile can hold an older runtime patch than this build's, and the report
-          // shouldn't turn into its own failure then.
-          const section = renderer.failingSection?.(result.page || page, message) ?? null
-          failedPages.push({ route: outputRoute, message, section })
-          onProgress(`  ✗ ${outputRoute}: ${message}`)
-        }
+        notRendered(outputRoute, result.page || page, result.error)
         continue
       }
 
@@ -1345,16 +1347,17 @@ export async function prerenderSite(siteDir, options = {}) {
     // The 404 page renders against what 404.html carries, as every page above does.
     website.forgetData()
     hydrateDataStore(website, scopeFetchedData(siteContent.fetchedData, splitContent ? new Set() : null, null))
-    const { html: notFoundHtml, hasNotFoundPage } = generate404Html({
+    const { html: notFoundHtml, hasNotFoundPage, error: notFoundError } = generate404Html({
       baseHtml: fallbackBaseHtml,
       website,
       siteContent,
     })
+    if (notFoundError) notRendered(`${routePrefix || ''}/404`, website.getNotFoundPage(), notFoundError)
 
     const fallbackDir = routePrefix ? join(distDir, routePrefix.replace(/^\//, '')) : distDir
     await mkdir(fallbackDir, { recursive: true })
     await writeFile(join(fallbackDir, '404.html'), notFoundHtml)
-    const fallbackNote = hasNotFoundPage ? '404 page + SPA fallback' : 'SPA fallback'
+    const fallbackNote = hasNotFoundPage && !notFoundError ? '404 page + SPA fallback' : 'SPA fallback'
     onProgress(`  → ${routePrefix || ''}404.html (${fallbackNote})`)
 
     // Rewrite site-content.json as lightweight manifest (for shell/CF mode)
