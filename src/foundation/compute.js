@@ -100,12 +100,11 @@ export async function readComputeFile(file) {
  * @returns {Promise<{ exports: string[], problems: string[], warnings: string[] }>}
  */
 export async function checkComputeSource(source) {
-  const { parseAst } = await import('vite')
-  let ast
-  try {
-    ast = parseAst(source)
-  } catch (err) {
-    return { exports: [], problems: [`does not parse as a JavaScript module: ${String(err?.message || err).split('\n')[0]}`], warnings: [] }
+  const { parseSync } = await import('vite')
+  // `preserveParens: false`: `export const grade = ((input) => …)` is a function, whatever is around it.
+  const { program: ast, errors } = parseSync('compute.js', source, { sourceType: 'module', lang: 'js', preserveParens: false })
+  if (errors.length) {
+    return { exports: [], problems: [`does not parse as a JavaScript module: ${errors[0].message.split('\n')[0]}`], warnings: [] }
   }
 
   const problems = []

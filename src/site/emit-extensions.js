@@ -109,7 +109,7 @@ export function resolveExtensionDist(url, projectRoot) {
 /**
  * Files to emit for a site's declared extensions.
  *
- * Returns `{ fileName, source }` pairs for Rollup's `emitFile`, plus what could
+ * Returns `{ fileName, source }` pairs for a plugin's `emitFile`, plus what could
  * not be emitted, for the caller to warn about rather than fail on: an
  * absolute-URL extension is legitimately not ours to emit, and a missing or
  * unbuilt workspace extension is something the developer can act on.

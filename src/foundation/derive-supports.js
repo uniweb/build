@@ -20,7 +20,7 @@
  *
  * ## ⛔ POST-TREE-SHAKE ONLY — the pre-shake graph OVER-REPORTS
  *
- * Rollup parses modules it later discards, so `getModuleIds()` includes code
+ * The bundler parses modules it later discards, so `getModuleIds()` includes code
  * that was shaken out. Measured 2026-09-06 on `templates/services`, which uses
  * submit and not search:
  *
@@ -32,10 +32,10 @@
  * 475 modules parsed, 28 survived. ⇒ **Over-reporting is the dangerous
  * direction** — it tells a host to offer a service the foundation never draws,
  * which is exactly the invisible failure this whole mechanism exists to stop.
- * Never widen the scan set to "everything Rollup saw".
+ * Never widen the scan set to "everything the bundler saw".
  *
  * ⛔ **And within a survivor, read only the code it kept.** A module survives
- * when ONE of its exports is used, and Rollup drops the rest of it — so walking
+ * when ONE of its exports is used, and the bundler drops the rest of it — so walking
  * the module's ORIGINAL source counts every function in it. Measured 2026-10-19
  * on `@std/academic`, whose code reaches only `isSearchEnabled()`: kit's
  * `servicePredicates.js` survived for that one predicate, its source holds all
@@ -98,8 +98,7 @@
  * site" inside a **JSDoc comment** in `core/src/services.js` describing the
  * signature, and `export function resolveService(website, name)` is a
  * declaration a regex reads as a call with a variable argument. Both vanish on
- * an AST, and Rollup has already parsed every module — `info.ast` was present
- * for all 475 — so this costs a walk, not a parse.
+ * an AST.
  *
  * @module @uniweb/build/foundation/derive-supports
  */
@@ -187,7 +186,7 @@ function readModuleConsts(ast) {
 /**
  * `resolveService(...)`, called bare or through a namespace.
  *
- * The bare form is read from RENDERED code, where Rollup may have renamed an
+ * The bare form is read from RENDERED code, where the bundler may have renamed an
  * imported binding to keep it apart from another of the same name in the chunk
  * (`resolveService$1`) — so the suffix it adds is accepted.
  */
@@ -277,8 +276,8 @@ function renderedAst(code, ctx) {
  * `@uniweb/kit` predicate compiles to), and the one hand-written gate,
  * `isSearchEnabled()`. Names in `NEVER_EMITTED` are dropped from the result.
  *
- * @param {object} bundle - Rollup's bundle, as handed to `writeBundle`
- * @param {object} ctx - the Rollup plugin context (`this` in the hook): its
+ * @param {object} bundle - the bundle, as handed to `writeBundle`
+ * @param {object} ctx - the bundler's plugin context (`this` in the hook): its
  *   `parse` reads each survivor's rendered code
  * @returns {{services: string[], blind: boolean, blindAt: string[]}}
  *   `services` is sorted and de-duplicated, and is a **lower bound**.

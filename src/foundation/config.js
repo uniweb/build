@@ -25,6 +25,7 @@
 
 import { resolve } from 'node:path'
 import { foundationPlugin } from '../vite-foundation-plugin.js'
+import { requireVite } from '../vite-version.js'
 import { jsxExtensionGuard } from '../jsx-extension.js'
 import { nodeEnvDefine } from './node-env.js'
 import { foundationScopeDefine } from './scope-define.js'
@@ -55,7 +56,7 @@ export { nodeEnvDefine }
  * @param {boolean} [options.tailwind] - Include Tailwind CSS v4 plugin (default: true)
  * @param {boolean|'hidden'} [options.sourcemap] - Generate sourcemaps (default: 'hidden', maps
  *                                       beside the code and no reference to them in it)
- * @param {Object} [options.build] - Additional build options to merge
+ * @param {Object} [options.build] - Additional build options, merged into these as Vite merges a config
  * @param {Object} [options.experimental] - Vite experimental options to merge
  * @returns {Promise<Object>} Vite configuration
  */
@@ -87,6 +88,8 @@ export async function defineFoundationConfig(options = {}) {
   const externals = includeDefaultExternals
     ? [...DEFAULT_EXTERNALS, ...additionalExternals]
     : additionalExternals
+
+  const { esmExternalRequirePlugin, mergeConfig } = await requireVite()
 
   // Dynamic imports for optional peer dependencies
   const imports = [
@@ -125,6 +128,12 @@ export async function defineFoundationConfig(options = {}) {
     // `__FOUNDATION_SCOPE__` — the scope the foundation's own `@/x` names (`scope-define.js`).
     foundationScopeDefine({ foundationDir: foundationRoot }),
     compactOutput(),
+    // ⭐ THE EXTERNALS ARE THIS PLUGIN'S, not `rolldownOptions.external`, which it must be the only
+    // one to decide. The bundler leaves a `require()` of an external as it is, and a browser has no
+    // `require`: a package that ships only CommonJS and asks for React, as React's own
+    // `use-sync-external-store` does (under Tiptap, SWR, Recharts), would build cleanly and fail
+    // on the page. The plugin makes it the import it stands for.
+    esmExternalRequirePlugin({ external: externals }),
     tailwind && tailwindcss(),
     react(),
     svgr(),
@@ -143,28 +152,30 @@ export async function defineFoundationConfig(options = {}) {
       ...experimentalOverrides
     },
 
-    build: {
-      lib: {
-        entry: resolve(foundationRoot, entry),
-        formats: ['es'],
-        fileName
-      },
-      rollupOptions: {
-        external: externals,
-        output: {
-          // CSS bundled by Vite (cssCodeSplit: false) lands as
-          // assets/style.css so the URL filename is stable across foundations.
-          // Other assets (images, fonts) keep their source name.
-          assetFileNames: (assetInfo) => {
-            if (assetInfo.name?.endsWith('.css')) return 'assets/style[extname]'
-            return 'assets/[name][extname]'
+    // Merged the way Vite merges a config, so a project that sets one bundler option keeps the
+    // rest of these, under either name Vite takes (`rolldownOptions`, `rollupOptions`).
+    build: mergeConfig({
+      build: {
+        lib: {
+          entry: resolve(foundationRoot, entry),
+          formats: ['es'],
+          fileName
+        },
+        rolldownOptions: {
+          output: {
+            // CSS bundled by Vite (cssCodeSplit: false) lands as
+            // assets/style.css so the URL filename is stable across foundations.
+            // Other assets (images, fonts) keep their source name.
+            assetFileNames: (assetInfo) => {
+              if (assetInfo.names?.some((name) => name.endsWith('.css'))) return 'assets/style[extname]'
+              return 'assets/[name][extname]'
+            }
           }
-        }
-      },
-      sourcemap,
-      cssCodeSplit: false,
-      ...buildOverrides
-    },
+        },
+        sourcemap,
+        cssCodeSplit: false
+      }
+    }, { build: buildOverrides }).build,
 
     ...restOptions
   }

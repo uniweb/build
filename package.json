@@ -62,7 +62,8 @@
     "@uniweb/schemas": "workspace:~",
     "@uniweb/semantic-parser": "workspace:~",
     "@uniweb/theming": "workspace:~",
-    "esbuild": "^0.21.0 || ^0.23.0 || ^0.24.0 || ^0.25.0 || ^0.27.0 || ^0.28.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "esbuild": "^0.28.0",
     "js-yaml": "^4.3.2",
     "sharp": "^0.35.5",
     "yaml": "^2.5.0"
@@ -71,13 +72,12 @@
     "@uniweb/runtime": "workspace:~"
   },
   "peerDependencies": {
-    "vite": "^5.0.0 || ^6.0.0 || ^7.0.0",
+    "vite": "^8.4.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "@uniweb/core": "workspace:~",
-    "@tailwindcss/vite": "^4.0.0",
-    "@vitejs/plugin-react": "^4.0.0 || ^5.0.0",
-    "vite-plugin-svgr": "^4.0.0",
+    "@tailwindcss/vite": "^4.2.2",
+    "vite-plugin-svgr": "^5.0.0",
     "@uniweb/runtime": "workspace:~"
   },
   "peerDependenciesMeta": {
@@ -94,9 +94,6 @@
       "optional": true
     },
     "@tailwindcss/vite": {
-      "optional": true
-    },
-    "@vitejs/plugin-react": {
       "optional": true
     },
     "vite-plugin-svgr": {

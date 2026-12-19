@@ -28,61 +28,40 @@ npm install @uniweb/build --save-dev
 
 ## Usage
 
-### Foundation Plugin
+It runs on the project's own Vite, 8.4 or later, and on its React, Tailwind and SVG plugins. A project
+created with the `uniweb` CLI lists the right versions, and `npx uniweb@latest update` keeps them so.
 
-Add the foundation plugin to your foundation's `vite.config.js`:
+### A foundation's `vite.config.js`
 
 ```js
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
-import { foundationPlugin } from '@uniweb/build'
+import { defineFoundationConfig } from '@uniweb/build'
 
-export default defineConfig({
-  plugins: [
-    react(),
-    foundationPlugin()
-  ],
-  build: {
-    lib: {
-      entry: 'src/_entry.generated.js',
-      formats: ['es'],
-      fileName: 'foundation'
-    },
-    rollupOptions: {
-      external: ['react', 'react-dom', 'react/jsx-runtime']
-    }
-  }
+export default defineFoundationConfig()
+```
+
+It finds the section types, generates the entry and the schema, compiles JSX, Tailwind and SVG
+components, and leaves React and `@uniweb/core` for the site to provide. Vite options of your own go
+in its argument: your plugins and `build` options are added to the framework's.
+
+```js
+export default defineFoundationConfig({
+  plugins: [myPlugin()],
+  externals: ['a-package-the-host-provides']
 })
 ```
 
-### Site Plugins
-
-For sites, use the content and dev plugins in your site's `vite.config.js`:
+### A site's `vite.config.js`
 
 ```js
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
-import { siteContentPlugin } from '@uniweb/build/site'
-import { foundationDevPlugin } from '@uniweb/build/dev'
+import { defineSiteConfig } from '@uniweb/build/site'
 
-export default defineConfig({
-  plugins: [
-    react(),
-
-    // Collect content from pages/ directory
-    siteContentPlugin({
-      sitePath: './',
-      inject: true,  // Inject into HTML
-    }),
-
-    // Serve local foundation during development
-    foundationDevPlugin({
-      path: '../foundation',
-      serve: '/foundation',
-    }),
-  ]
-})
+export default defineSiteConfig()
 ```
+
+It reads `site.yml`, collects the content, bundles the foundation the site names, and runs the dev
+server. It takes Vite options of your own in the same way.
+
+Each is made of plugins, which are exported too. These are the options of two of them.
 
 #### Site Content Plugin Options
 

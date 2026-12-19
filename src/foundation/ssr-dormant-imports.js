@@ -1,15 +1,17 @@
 /**
  * A package a foundation imports DYNAMICALLY stays a dynamic import in `dist/entry-ssr.js`.
  *
- * The SSR twin is one file (`inlineDynamicImports`), so every dynamic import is folded into it,
- * and a module folded in runs when the file loads: the browser bundle's laziness is gone. For a
- * client-only library imported where it is used — a map inside an effect, a highlighter on demand
- * — its code then runs in the host's isolate at load, and one that touches `window` there stops
- * the foundation loading at all. Leaflet does (`window.requestAnimationFrame`, `window.L`), and
- * every page of a site using it was served as the bare shell, with no prerendered body or head.
+ * The SSR twin is one file (`codeSplitting: false`), so every dynamic import is folded into it. For
+ * a client-only library imported where it is used — a map inside an effect, a highlighter on demand
+ * — that puts code in the file a host loads and parses for every page, and no server render runs.
  *
  * Kept as the import it is, such a package stays dormant, as kit's Shiki always has
- * (`isSSRExternal`): server rendering never awaits it, and a host has nothing to supply for it.
+ * (`SSR_EXTERNALS`): server rendering never awaits it, and a host has nothing to supply for it.
+ *
+ * ⛔ Until 1.29.0 folding one in broke the foundation: the bundler then ran a folded-in module when
+ * the file loaded, and Leaflet reaches for `window` there, so every page of a site using it was
+ * served as the bare shell, with no prerendered body or head. Vite 8's runs it only when it is
+ * asked for.
  *
  * Only a package. The foundation's own modules (`./chart.js`, `#components/x`) are folded in as
  * before, since a host that loads one file could not reach them otherwise.

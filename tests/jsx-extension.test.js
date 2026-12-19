@@ -110,9 +110,9 @@ describe('in a real Vite build', () => {
       build: { write: false, lib: { entry: join(dir, 'index.js'), formats: ['es'], fileName: 'out' } },
     })
 
-  it('CONTROL — without the guard, the build stops at a parse error that never says JSX', async () => {
+  it('CONTROL — without the guard, the build names a parser option, not the file to rename', async () => {
     const dir = project({ 'index.js': `export { Comp } from './Comp.js'\n`, 'Comp.js': `export const Comp = () => <b>hi</b>\n` })
-    await expect(viteBuild(dir, [])).rejects.toThrow(/Expression expected/)
+    await expect(viteBuild(dir, [])).rejects.toThrow(/JSX syntax is disabled and should be enabled via the parser options/)
   })
 
   it('with the guard, the same build says which file holds JSX and what to rename it to', async () => {

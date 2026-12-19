@@ -1,11 +1,9 @@
 /**
  * A package a foundation imports dynamically stays dormant in its single-file SSR twin.
  *
- * `entry-ssr.js` folds every dynamic import into one file, and a module folded in runs when the
- * file loads. A client-only library loaded in an effect — Leaflet, for a map — then ran in the
- * host's isolate at load, threw on `window`, and the foundation never loaded: every page was
- * served as the bare shell (measured on a published site, 2026-10-27). These builds use the
- * options `buildEntrySSR` does.
+ * `entry-ssr.js` folds every dynamic import into one file, so a client-only library loaded in an
+ * effect — Leaflet, for a map — would put all its code in what a host loads and parses for every
+ * page, and no server render runs it. These builds use the options `buildEntrySSR` does.
  */
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -56,7 +54,7 @@ describe('the SSR twin of a foundation that loads a browser-only package on dema
         outDir: join(root, outDir),
         emptyOutDir: true,
         lib: { entry: join(root, 'entry.js'), formats: ['es'], fileName: () => 'entry-ssr.js' },
-        rollupOptions: { output: { inlineDynamicImports: true } },
+        rolldownOptions: { output: { codeSplitting: false } },
       },
     })
     const file = join(root, outDir, 'entry-ssr.js')
@@ -74,9 +72,11 @@ describe('the SSR twin of a foundation that loads a browser-only package on dema
     expect((await loaded.loadOwn()).own).toBe('the foundation’s own module')
   })
 
-  it('CONTROL — folded in, the package runs at load and the twin cannot be loaded without a browser', async () => {
+  it('CONTROL — without it the package’s code is in the twin, run only when asked for', async () => {
     const { file, code } = await twin('dist-folded', [])
     expect(code).toContain('window.browserOnly')
-    await expect(import(pathToFileURL(file).href)).rejects.toThrow(/window is not defined/)
+    // Until Vite 8 a folded-in module ran at load, and this import was what failed.
+    const loaded = await import(pathToFileURL(file).href)
+    await expect(loaded.loadLibrary()).rejects.toThrow(/window is not defined/)
   })
 })

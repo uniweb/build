@@ -197,7 +197,7 @@ async function derivedFromBuild(...predicates) {
       plugins: [{ name: 'derive', generateBundle(_, bundle) { result = deriveSupports(bundle, this) } }],
       build: {
         lib: { entry: join(dir, 'entry.js'), formats: ['es'], fileName: 'entry' },
-        rollupOptions: { external: ['@uniweb/core'] },
+        rolldownOptions: { external: ['@uniweb/core'] },
         write: false,
         minify: false,
       },

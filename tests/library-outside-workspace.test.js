@@ -121,13 +121,18 @@ describe('a library outside the workspace’s folder, under npm', () => {
 })
 
 describe('a library outside the workspace’s folder, under pnpm', () => {
-  it('builds the same with the plugin as without: it resolves its own installs', async () => {
+  it('builds the same with the plugin as without, its peer from the foundation and the rest its own', async () => {
     const { src } = workspace('pnpm')
     const plain = await bundle(src, { plugin: false })
     const ruled = await bundle(src, { plugin: true })
-    expect(ruled.js).toBe(plain.js)
+    // The bundler heads each module with the file it came from, which is what the plugin decides.
+    const code = ({ js }) => js.replace(/^\/\/ .*\n/gm, '')
+    expect(code(ruled)).toBe(code(plain))
     expect(ruled.css).toBe(plain.css)
     expect(plain.js).toContain('a tone from tokens')
+    const from = ({ js }, name) => js.match(new RegExp(`^// .*/(\\S+)/node_modules/${name}/index\\.js$`, 'm'))?.[1]
+    expect(from(ruled, 'fake-kit')).toBe('src')
+    expect(from(plain, 'fake-kit')).toBe('acme-shared')
   })
 })
 

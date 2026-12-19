@@ -5,7 +5,7 @@
  * generators are `@uniweb/projections`', and this decides which of them a site gets and where each
  * file goes.
  *
- * ⭐ ONE RULE, EVERY WRITER. The bundle build emits the default language's through Rollup
+ * ⭐ ONE RULE, EVERY WRITER. The bundle build emits the default language's through its Vite plugin
  * (`./plugin.js`), the localized build writes each other language's once its records are translated
  * (`i18n/index.js::buildLocalizedSite`), and the dev server answers a request with the file named
  * for it here — so what a developer sees is what ships, in every language. ⛔ Until 2026-10-25 four

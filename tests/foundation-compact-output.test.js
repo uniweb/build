@@ -1,7 +1,6 @@
 /**
  * A foundation's built code has no whitespace or comments in it: a browser or a host loads it as it
- * is, with no next bundler to read them. Vite's library mode keeps both, and its own last pass
- * prints the whitespace back after any ordinary `enforce: 'post'` plugin (`compact-output.js`).
+ * is, with no next bundler to read them. Vite's library mode keeps both (`compact-output.js`).
  *
  * Real builds, through `defineFoundationConfig()`, of the browser entry and its SSR twin. A dev
  * rebuild is the control: same source, left readable.
@@ -12,7 +11,6 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import { defineFoundationConfig } from '../src/foundation/config.js'
-import { compactOutput } from '../src/foundation/compact-output.js'
 import { DEV_REBUILD_MARKER } from '../src/foundation/dev-rebuild.js'
 
 const HERE = resolve(fileURLToPath(import.meta.url), '..')
@@ -25,6 +23,7 @@ afterEach(() => {
 })
 
 const HERO = `import { useState } from 'react'
+import { mark } from '../../licensed.js'
 
 /** A doc comment no browser reads. */
 const shout = (text) => {
@@ -35,8 +34,14 @@ const shout = (text) => {
 
 export default function Hero({ content }) {
   const [title] = useState(content.title)
-  return <h1 className="  two  spaces  ">{shout(title)}</h1>
+  return <h1 className="  two  spaces  " data-mark={mark()}>{shout(title)}</h1>
 }
+`
+
+// What a bundled package carries: its licence, and a note to its readers.
+const LICENSED = `/*! acme-marks | a licence that asks for its notice */
+/** A package's doc comment. */
+export const mark = () => globalThis.acmeMark
 `
 
 function foundation() {
@@ -46,6 +51,7 @@ function foundation() {
     'package.json': JSON.stringify({ name: 'compact-fixture', type: 'module', main: './src/_entry.generated.js' }),
     'src/main.js': "export default { name: 'compact-fixture' }\n",
     'src/sections/Hero/index.jsx': HERO,
+    'src/licensed.js': LICENSED,
   }
   for (const [rel, body] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, rel)), { recursive: true })
@@ -84,6 +90,7 @@ describe('a build that ships', () => {
       expect(code, file).not.toContain('@__PURE__')
       expect(code, file).not.toContain('A doc comment')
       expect(code, file).not.toContain('A line comment')
+      expect(code, file).not.toContain("A package's doc comment")
       expect(lines(code), file).toBeLessThan(8)
     }
   })
@@ -91,17 +98,15 @@ describe('a build that ships', () => {
   it('leaves what the code means alone: a string, a template literal', async () => {
     const { read } = await buildIt()
     const code = read('entry.js')
-    expect(code).toContain('"  two  spaces  "')
+    expect(code).toMatch(/(["'`]) {2}two {2}spaces {2}\1/)
     expect(code).toMatch(/\n {4}!`/)
   })
 
-  it('keeps a legal comment that reaches it', async () => {
-    const plugin = compactOutput()
-    plugin.configResolved({ build: { minify: 'esbuild' }, plugins: [] })
-    const source = '/*! a licence */\n/** a doc comment */\nexport const a = 1\n'
-    const { code } = await plugin.renderChunk.handler(source, { fileName: 'entry.js' }, {})
-    expect(code).toContain('/*! a licence */')
-    expect(code).not.toContain('a doc comment')
+  it('⭐ keeps a licence, in both files', async () => {
+    const { read } = await buildIt()
+    for (const file of ['entry.js', 'entry-ssr.js']) {
+      expect(read(file), file).toContain('/*! acme-marks | a licence that asks for its notice */')
+    }
   })
 
   it('keeps its map beside the code, with its mappings, and does not refer to it', async () => {
@@ -115,6 +120,16 @@ describe('a build that ships', () => {
   it('stays readable where an author turned minifying off', async () => {
     const { read } = await buildIt({ options: { build: { minify: false } } })
     expect(lines(read('entry.js'))).toBeGreaterThan(8)
+  })
+
+  it('takes an author’s own minifier options with it', async () => {
+    const { read } = await buildIt({
+      options: { build: { rolldownOptions: { output: { minify: { mangle: { keepNames: true } } } } } },
+    })
+    const code = read('entry.js')
+    expect(lines(code)).toBeLessThan(8)
+    expect(code).toMatch(/\bshout=/)
+    expect((await buildIt()).read('entry.js')).not.toMatch(/\bshout=/)
   })
 })
 

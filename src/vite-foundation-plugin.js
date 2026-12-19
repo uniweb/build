@@ -306,13 +306,7 @@ async function emitFoundationVarsCss(outDir, schema) {
  * still in play. The projections engine needs no entry: it is a leaf of a
  * package already in the graph, not a third-party dependency.
  */
-const SSR_DEFAULT_EXTERNALS = DEFAULT_EXTERNALS
-
-function isSSRExternal(id) {
-  if (SSR_DEFAULT_EXTERNALS.includes(id)) return true
-  if (id === 'shiki' || id.startsWith('shiki/')) return true
-  return false
-}
+const SSR_EXTERNALS = [...DEFAULT_EXTERNALS, /^shiki(\/.*)?$/]
 
 /**
  * Emit `dist/entry-ssr.js` — the single-file SSR twin of the (code-split)
@@ -352,7 +346,7 @@ async function buildEntrySSR(foundationRoot, entrySourcePath, outDir) {
       return
     }
 
-    const { build: viteBuild } = await import('vite')
+    const { build: viteBuild, esmExternalRequirePlugin } = await import('vite')
 
     // Same transform plugins as the browser foundation build (JSX, SVGR, and —
     // best-effort — Tailwind), but WITHOUT foundationPlugin: no schema/entry
@@ -367,8 +361,19 @@ async function buildEntrySSR(foundationRoot, entrySourcePath, outDir) {
     const react = (await import('@vitejs/plugin-react')).default
     const svgr = (await import('vite-plugin-svgr')).default
     // ssrDormantDynamicImports: a package imported dynamically stays `import('pkg')`, dormant,
-    // rather than folded in to run at load (see its module).
-    plugins.push(libraryImports({ foundationDir: foundationRoot }), react(), svgr(), nodeEnvDefine(), foundationScopeDefine({ foundationDir: foundationRoot }), ssrDormantDynamicImports(), compactOutput())
+    // rather than folded in (see its module).
+    // esmExternalRequirePlugin: the externals are its to decide, as in the browser's build
+    // (`foundation/config.js` says why).
+    plugins.push(
+      libraryImports({ foundationDir: foundationRoot }),
+      react(),
+      svgr(),
+      nodeEnvDefine(),
+      foundationScopeDefine({ foundationDir: foundationRoot }),
+      ssrDormantDynamicImports(),
+      compactOutput(),
+      esmExternalRequirePlugin({ external: SSR_EXTERNALS })
+    )
 
     await viteBuild({
       root: foundationRoot,
@@ -385,10 +390,8 @@ async function buildEntrySSR(foundationRoot, entrySourcePath, outDir) {
           formats: ['es'],
           fileName: () => 'entry-ssr.js',
         },
-        rollupOptions: {
-          external: isSSRExternal,
-          output: { inlineDynamicImports: true },
-        },
+        // One file: every dynamic import of the foundation's own modules folded in.
+        rolldownOptions: { output: { codeSplitting: false } },
       },
     })
 
@@ -646,7 +649,7 @@ export function foundationPlugin(options = {}) {
     },
 
     // ⛔ `.call(this, …)`, not `buildPlugin.writeBundle(…)`. The inner hook reads
-    // the Rollup plugin context (`this.getModuleInfo`) to derive
+    // the bundler's plugin context (`this.parse`) to derive
     // `uniweb.supports` from the module graph, and a plain method call would
     // bind `this` to `buildPlugin` instead. Nothing would throw: the context
     // probe is optional-chained, so the derivation would silently return an

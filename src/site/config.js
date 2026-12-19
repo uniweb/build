@@ -21,7 +21,7 @@
  */
 
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
-import { resolve, dirname, join, sep } from 'node:path'
+import { resolve, dirname, join } from 'node:path'
 import yaml from 'js-yaml'
 import { YAML_OPTIONS } from '../utils/yaml-schema.js'
 import { unreadFolders, unreadFoldersWarning, unreadLibraries, unreadLibrariesWarning } from '../foundation/stale-sources.js'
@@ -40,7 +40,6 @@ import { resolveFoundationSrcPath } from '../utils/foundation-source-root.js'
 import { foundationImportsPlugin } from './foundation-imports.js'
 import { detectFoundationType } from './foundation-ref.js'
 import { librariesOf } from '../foundation/libraries.js'
-import { mountEntriesOf } from './mount-entries.js'
 import { libraryImports } from '../foundation/library-imports.js'
 import { copiedLibraries, copiedLibrariesWarning } from '../foundation/libraries.js'
 import { workspaceRootOf } from './workspace-extension.js'
@@ -49,16 +48,9 @@ import { PUBLISHED_ENV } from './published.js'
 import { previewMediaPlugin } from './preview-media.js'
 import { previewDirectoryIndexPlugin } from './preview-directory-index.js'
 import { devServerRecordPlugin, requestedDevPort } from './dev-server.js'
+import { servedFiles, servedPackages } from './served-files.js'
 import { refuseSearchOption } from './search-declared.js'
-
-/** A folder's real path, or the path itself when it cannot be read. */
-const realpathOr = (path) => {
-  try {
-    return realpathSync(path)
-  } catch {
-    return path
-  }
-}
+import { requireVite } from '../vite-version.js'
 
 /**
  * Normalize a base path for Vite compatibility
@@ -115,28 +107,6 @@ export function readSiteConfig(siteRoot) {
 }
 
 /**
- * Create a complete Vite configuration for a Uniweb site
- *
- * @param {Object} [options={}] - Configuration overrides
- * @param {Object} [options.server] - Vite server options
- * @param {Array} [options.plugins] - Additional Vite plugins
- * @param {Object} [options.build] - Vite build options
- * @param {Object} [options.resolve] - Vite resolve options
- * @param {Object} [options.seo] - SEO OVERRIDES for siteContentPlugin, merged
- *   OVER the site's own `site.yml::seo` block. Omit it and `site.yml` decides —
- *   a site's `vite.config.js` is scaffolding, so nothing a site GETS may depend
- *   on what it passes here.
- * @param {Object} [options.assets] - Asset processing configuration
- * @param {boolean} [options.tailwind] - Include Tailwind CSS v4 Vite plugin (default: true)
- * @param {string} [options.base] - Base public path for deployment (e.g., '/demos/mysite/')
- * @returns {Promise<Object>} Vite configuration
- */
-/** De-duplicate a list, keeping first-seen order. */
-function unique(list) {
-  return [...new Set(list)]
-}
-
-/**
  * The site's `@uniweb/runtime`, as a path to resolve its dependencies from — its REAL
  * directory, since under pnpm a package's dependencies sit beside its real location and
  * not beside the link to it. Null when the site has none installed.
@@ -155,19 +125,31 @@ function runtimeAnchor(siteRoot) {
   }
 }
 
+/**
+ * Create a complete Vite configuration for a Uniweb site
+ *
+ * @param {Object} [options={}] - Vite options of the site's own, merged into the framework's the
+ *   way Vite merges a config, and:
+ * @param {Array} [options.plugins] - Vite plugins, after the framework's
+ * @param {Object} [options.seo] - SEO OVERRIDES for siteContentPlugin, merged
+ *   OVER the site's own `site.yml::seo` block. Omit it and `site.yml` decides —
+ *   a site's `vite.config.js` is scaffolding, so nothing a site GETS may depend
+ *   on what it passes here.
+ * @param {Object} [options.assets] - Asset processing configuration
+ * @param {boolean} [options.tailwind] - Include Tailwind CSS v4 Vite plugin (default: true)
+ * @param {string} [options.base] - Base public path for deployment (e.g., '/demos/mysite/')
+ * @returns {Promise<Object>} Vite configuration
+ */
 export async function defineSiteConfig(options = {}) {
   refuseSearchOption(options, 'defineSiteConfig')
+  const { mergeConfig } = await requireVite()
   const {
     plugins: extraPlugins = [],
-    server: serverOverrides = {},
-    build: buildOverrides = {},
-    resolve: resolveOverrides = {},
-    optimizeDeps: optimizeDepsOverrides = {},
     seo = {},
     assets = {},
     tailwind = true,
     base: baseOption,
-    ...restOptions
+    ...ownOptions
   } = options
 
   // Determine site root (where vite.config.js is)
@@ -385,6 +367,9 @@ export async function defineSiteConfig(options = {}) {
     // The dev server says where it listens, for `uniweb dev` to read (`dev-server.js`).
     devServerRecordPlugin(siteRoot),
 
+    // ...and serves the files a page's code names in a package outside the project (`served-files.js`).
+    servedPackages(),
+
     // User-provided plugins
     ...extraPlugins
   ].filter(Boolean)
@@ -556,7 +541,12 @@ export async function defineSiteConfig(options = {}) {
     cssUrl: foundationInfo.cssUrl || '/foundation/assets/style.css'
   }, base)
 
-  return {
+  // ⭐ MERGED THE WAY VITE MERGES A CONFIG: a list the site names is added to the one here, and a value
+  // it names replaces it. So what the framework needs holds whatever a site adds: React prebundled
+  // once, the foundation not, the project's files served.
+  // ⛔ Until 2026-12-19 each key was combined by hand, and what that missed was lost with nothing said:
+  // a site's own `resolve.dedupe`, and, under a `define` or a `server.fs` of its own, the framework's.
+  const config = mergeConfig({
     // Base public path for deployment (e.g., '/demos/mysite/')
     // Vite uses this to prefix all asset URLs and sets import.meta.env.BASE_URL
     ...(base && { base }),
@@ -572,81 +562,25 @@ export async function defineSiteConfig(options = {}) {
       // Foundation externalizes React; when site bundles it, CJS and ESM
       // copies can coexist without this, causing "useRef of null" errors
       dedupe: ['react', 'react-dom', 'react-dom/server', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
-      alias: {
-        ...alias,
-        ...resolveOverrides?.alias
-      }
+      alias
     },
 
     server: {
-      fs: {
-        // Allow parent directory for foundation sibling access
-        // Plus any external content paths from site.yml paths: group
-        allow: (() => {
-          const allowed = ['..']
-          const parentDir = resolve(siteRoot, '..')
-          const within = realpathOr(parentDir)
-          const paths = siteConfig.paths || {}
-          // ⭐ Each directory the site's content comes from, wherever it is: `pages`, `layout` and
-          // `records` moved whole, and the directories mounted into them, `pages/<segment>`
-          // (`mountEntriesOf`, the one rule for a mount's key) and `records/<type>`. ⛔ Until
-          // 2026-11-22 only the three whole keys were here, so a page in a mount outside the site's
-          // parent (`pages/docs: ../../docs`) had its own pictures refused under `uniweb dev`, 403
-          // "outside of Vite serving allow list", while the build showed them.
-          const contentDirs = [
-            ...['pages', 'layout', 'records'].map((key) => paths[key]),
-            ...mountEntriesOf(paths).map(([, dir]) => dir),
-            ...Object.entries(paths).filter(([key]) => key.startsWith('records/')).map(([, dir]) => dir),
-          ]
-          for (const dir of contentDirs) {
-            if (typeof dir !== 'string' || !dir) continue
-            const resolved = realpathOr(resolve(siteRoot, dir))
-            if (resolved !== within && !resolved.startsWith(within + sep) && !allowed.includes(resolved)) {
-              allowed.push(resolved)
-            }
-          }
-          // ⭐ And each library the bundled foundation imports, from wherever it is (`librariesOf`).
-          // Vite serves what an import reaches anyway; this is for what only a stylesheet names.
-          // ⛔ Until 2026-11-09 an image or font a library outside the workspace names in its CSS
-          // was refused, "403 … outside of Vite serving allow list" (measured under npm, `file:`).
-          if (!isRuntimeMode && foundationInfo.type === 'local' && foundationInfo.path) {
-            for (const { dir } of librariesOf(foundationInfo.path)) {
-              if (dir !== within && !dir.startsWith(within + sep)) allowed.push(dir)
-            }
-          }
-          return allowed
-        })()
-      },
       ...(siteConfig.build?.port && { port: siteConfig.build.port }),
-      ...serverOverrides,
-      // `uniweb dev --port <n>` asks for that port and no other (`dev-server.js`). Asked on the
-      // command line, it is the last word over the site's own settings.
-      ...(devPort !== null && { port: devPort, strictPort: true })
+      fs: servedFiles(siteRoot)
     },
 
-    build: {
-      ...buildOverrides
-    },
-
-    // `include` and `exclude` are unioned with anything the site adds rather
-    // than replaced by it. Every other key here is a value a caller can
-    // reasonably want to override outright; these two are lists of things that
-    // must be true, and the framework's entries are load-bearing — React has to
-    // be prebundled or the site gets two copies of it. A site adding one
-    // package to `exclude` is asking for one more exclusion, not volunteering
-    // to restate the framework's list, and getting that wrong is silent: the
-    // dev server starts, and the failure surfaces somewhere unrelated.
     optimizeDeps: {
-      ...optimizeDepsOverrides,
-      include: unique([
-        'react', 'react-dom', 'react-dom/client', 'react-dom/server', 'react-router-dom',
-        ...(optimizeDepsOverrides.include || [])
-      ]),
-      exclude: unique(['#foundation', ...(optimizeDepsOverrides.exclude || [])])
-    },
+      include: ['react', 'react-dom', 'react-dom/client', 'react-dom/server', 'react-router-dom'],
+      exclude: ['#foundation']
+    }
+  }, ownOptions)
 
-    ...restOptions
-  }
+  // `uniweb dev --port <n>` asks for that port and no other (`dev-server.js`). Asked on the command
+  // line, it is the last word over the site's own settings.
+  if (devPort !== null) Object.assign(config.server, { port: devPort, strictPort: true })
+
+  return config
 }
 
 /**

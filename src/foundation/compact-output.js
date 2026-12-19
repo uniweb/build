@@ -9,10 +9,11 @@ import { hasDevRebuildMarker } from './dev-rebuild.js'
  * and a site that bundles its foundation builds it from source. So all that text went to every
  * visitor: 130 KB of a 345 KB entry, on a real foundation (measured 2026-10-30).
  *
- * Legal comments stay, as they do in anything else Vite minifies.
+ * Legal comments stay: a foundation is handed to others with the code it bundles, and its packages'
+ * licences ask for their notices. (Vite drops them from what it minifies.)
  *
- * ⛔ `order: 'post'` on the hook, not `enforce: 'post'` on the plugin. Vite's own esbuild pass runs
- * after every plugin, `enforce: 'post'` included, and it prints the whitespace back.
+ * ⭐ Said to the bundler, which prints each file once, as Vite resolved its output options. Not in
+ * the config: `minify` there is also how an author turns minifying off, which this leaves alone.
  *
  * A dev rebuild (`dev-rebuild.js`) is left readable, and keeps the reference to its map for the
  * browser's devtools. A build that ships has no use for the reference: `register` uploads no maps,
@@ -31,19 +32,14 @@ export function compactOutput() {
     configResolved(config) {
       compact = config.build.minify !== false && !hasDevRebuildMarker(config)
     },
-    renderChunk: {
-      order: 'post',
-      async handler(code, chunk, output) {
-        if (!compact) return null
-        const { transformWithEsbuild } = await import('vite')
-        const result = await transformWithEsbuild(code, chunk.fileName, {
-          loader: 'js',
-          charset: 'utf8',
-          minifyWhitespace: true,
-          sourcemap: Boolean(output.sourcemap),
-        })
-        return { code: result.code, map: result.map }
-      },
+    outputOptions(options) {
+      if (!compact) return null
+      const minify = typeof options.minify === 'object' ? options.minify : { compress: true, mangle: true }
+      return {
+        ...options,
+        minify: { ...minify, codegen: { removeWhitespace: true } },
+        comments: { legal: true, annotation: false, jsdoc: false },
+      }
     },
   }
 }

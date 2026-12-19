@@ -4,10 +4,10 @@
  * (`schema.js`, `importFoundationConfig`).
  *
  * ⭐ THE RULE, SAID WHERE IT FAILS. A `.js` file holding JSX fails each of those with a
- * parser's message that never says why — Vite's "Expression expected", esbuild's "The JSX
- * syntax extension is not currently enabled" — and section discovery accepts `.js`
- * components, which build only without JSX. Ruled 2026-10-11: JSX stays in `.jsx` files,
- * and the failure names the file and the fix.
+ * message that names a setting of the tool's — Vite's "JSX syntax is disabled and should be
+ * enabled via the parser options", esbuild's "The JSX syntax extension is not currently
+ * enabled" — and section discovery accepts `.js` components, which build only without JSX.
+ * Ruled 2026-10-11: JSX stays in `.jsx` files, and the failure names the file and the fix.
  */
 
 import { basename, relative } from 'node:path'

@@ -38,7 +38,7 @@ export function isProseModule(id) {
  *
  * A module that tree-shaking left empty does not count — importing kit is not rendering Prose.
  *
- * @param {object} bundle - Rollup's bundle, as handed to `writeBundle`
+ * @param {object} bundle - the bundle, as handed to `writeBundle`
  * @returns {boolean}
  */
 export function proseWithoutStyles(bundle) {

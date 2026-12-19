@@ -37,6 +37,7 @@ import { processAssets, rewriteSiteContentPaths } from './asset-processor.js'
 import { collectTranslatedAssets } from './assets.js'
 import { processAdvancedAssets } from './advanced-processors.js'
 import { devMediaPaths } from './dev-media.js'
+import { allowPath } from './served-files.js'
 import { processQueries, writeQueryFiles } from './query-processor.js'
 import { RECORDS_DIR, resolveRecordsDir, resolveRecordMounts } from './entity-pool.js'
 import { executeFetch, mergeDataIntoContent, toFetchList } from './data-fetcher.js'
@@ -346,11 +347,13 @@ export function siteContentPlugin(options = {}) {
    * Under `uniweb dev`, each local media reference rewritten to where the dev server serves its
    * file (`./dev-media.js`), by the manifest and the rewrite a build uses — so dev shows the file
    * a build ships. A build makes its own copies (`generateBundle`). The rewrite drops the
-   * manifest, as a build's does: no payload carries it.
+   * manifest, as a build's does: no payload carries it. Each file is one the server may serve
+   * (`./served-files.js`), in a directory mounted from outside the project too.
    */
   const devMedia = (content) => {
     if (isProduction || !content?.assets) return content
     const mapping = devMediaPaths(content.assets, { root: viteRoot, publicDir: resolvedPublicDir, base: basePath })
+    for (const ref of Object.keys(mapping)) allowPath(servedList, content.assets[ref].resolved)
     return rewriteSiteContentPaths(content, mapping)
   }
 
@@ -478,6 +481,7 @@ export function siteContentPlugin(options = {}) {
   let resolvedPublicDir = null
   let resolvedOutDir = null
   let viteRoot = null // Vite's config.root: the dev server serves a file under it by its path
+  let servedList = null // Vite's server.fs.allow, which the server reads at each request
   let isProduction = false
   // `uniweb dev --hidden`: this dev server shows what is hidden, marked (`./dev-hidden.js`).
   let showHidden = false
@@ -740,6 +744,7 @@ export function siteContentPlugin(options = {}) {
       resolvedPublicDir = config.publicDir || resolve(config.root, 'public')
       resolvedOutDir = resolve(config.root, config.build.outDir)
       viteRoot = config.root
+      servedList = config.server?.fs?.allow ?? []
       isProduction = config.command === 'build'
       showHidden = !isProduction && showsHidden()
       basePath = config.base || '/'

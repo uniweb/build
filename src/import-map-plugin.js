@@ -46,7 +46,7 @@ const isValidId = (k) => /^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(k)
  *
  * Measured 2026-08-08 on `@uniweb/runtime/provider` (whose only export is
  * `export default function RuntimeProvider`): the fallback produced ZERO
- * exports, so Rollup reused the emitted filename as a shared chunk and the
+ * exports, so the bundler reused the emitted filename as a shared chunk and the
  * "bridge" shipped containing `ErrorBoundary` instead. The file existed, the
  * manifest listed it, the channel published it and its digests verified — and
  * `import RuntimeProvider from '<bridge>'` throws "does not provide an export
@@ -112,8 +112,8 @@ export function importMapPlugin({
     resolveId(id, importer) {
       if (id.startsWith(IMPORT_MAP_PREFIX)) return id
       // Bare specifiers inside our virtual modules (e.g. '@uniweb/core' re-exported
-      // from '\0importmap:@uniweb/core') can't be resolved by Rollup because virtual
-      // modules have no filesystem context. When a resolveFrom path is provided,
+      // from '\0importmap:@uniweb/core') can't be resolved by the bundler because
+      // virtual modules have no filesystem context. When a resolveFrom path is provided,
       // resolve from there (e.g. the foundation directory under pnpm strict mode).
       if (resolveFrom && importer?.startsWith(IMPORT_MAP_PREFIX) && externals.some((e) => specOf(e) === id)) {
         return this.resolve(id, resolveFrom, { skipSelf: true })
@@ -174,7 +174,7 @@ export function importMapPlugin({
     },
 
     // Emit deterministic chunks for each external (production only).
-    // preserveSignature: 'exports-only' tells Rollup to preserve the original
+    // preserveSignature: 'exports-only' tells the bundler to preserve the original
     // export names (useState, jsx, etc.) instead of mangling them.
     buildStart() {
       if (!isBuild) return

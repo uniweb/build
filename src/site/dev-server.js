@@ -32,8 +32,9 @@
  * ⭐ A STOP IS ASKED FOR, AND THE SERVER EXITS 0 (`stopDevServer`). Vite exits a SIGTERM with 143,
  * which the package manager running the site's dev script reports as a failed script, so a
  * signalled stop read as a crash in the server's own output. The token that asks is the record's:
- * sent to the server and never served by it, so a page that can reach the route — it is answered
- * before Vite's CORS and host checks — learns nothing from it and cannot stop the server.
+ * sent to the server and never served by it (`served-files.js` refuses the site's `.uniweb/`), so a
+ * page that can reach the route — it is answered before Vite's CORS and host checks — learns nothing
+ * from it and cannot stop the server.
  *
  * ⭐ A PORT IS THE DEV SERVER'S TO CHOOSE: Vite takes the next free one when its default is busy.
  * `uniweb dev --port <n>` asks for one, in `DEV_PORT_ENV`, and gets exactly that one or a refusal
