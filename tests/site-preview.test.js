@@ -46,6 +46,11 @@ describe('a catalog ref, resolved for a preview', () => {
     })
   })
 
+  it('a backend that names no stylesheet means the one beside the entry, where a build writes it', () => {
+    const { cssUrl } = detectFoundationType(REF, '/nowhere', { served: { ...PREVIEW.foundation, cssUrl: null } })
+    expect(cssUrl).toBe('http://backend.test/served/fnd/assets/style.css')
+  })
+
   it('⛔ never for another ref — the answer cannot substitute a foundation', () => {
     const other = { ...PREVIEW.foundation, ref: '@acme/fnd@2.0.0' }
     expect(() => detectFoundationType(REF, '/nowhere', { served: other })).toThrow(/@acme\/fnd@2\.0\.0.*@acme\/fnd@1\.0\.0/s)

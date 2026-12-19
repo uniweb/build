@@ -29,6 +29,7 @@ import { resolveFoundationSrcPath } from '../utils/foundation-source-root.js'
 import { DEV_REBUILD_MARKER, DEV_BACKEND_ADDRESS_MARKER } from '../foundation/dev-rebuild.js'
 import { shouldRegenerateForFile } from '../generate-entry.js'
 import { librariesOf } from '../foundation/libraries.js'
+import { stripBasePath } from '../site/extension-urls.js'
 
 /** Directories that never hold foundation source and must never be walked. */
 const UNWATCHABLE_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage'])
@@ -185,13 +186,14 @@ export function foundationDevPlugin(options = {}) {
       // Serve foundation files via middleware
       // For JS files, use Vite's transform pipeline to properly resolve imports
       devServer.middlewares.use(async (req, res, next) => {
-        const urlPath = req.url.split('?')[0]
+        // A site with a `base` asks under it, as its page was told to (`resolveModuleUrl`).
+        const urlPath = stripBasePath(req.url.split('?')[0], devServer.config.base)
 
         if (!urlPath.startsWith(servePath)) {
           return next()
         }
 
-        const filePath = urlPath.slice(servePath.length) || '/foundation.js'
+        const filePath = urlPath.slice(servePath.length) || '/entry.js'
         const fullPath = join(resolvedDistPath, filePath)
 
         if (!existsSync(fullPath)) {

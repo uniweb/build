@@ -48,9 +48,19 @@ describe('detectFoundationType', () => {
 
   describe('URL refs', () => {
     test('https URL resolves to type: url', () => {
-      const result = detectFoundationType('https://cdn.example/foundation.js', siteDir)
+      const result = detectFoundationType('https://cdn.example/marketing/1.4.7/entry.js', siteDir)
       expect(result.type).toBe('url')
-      expect(result.url).toBe('https://cdn.example/foundation.js')
+      expect(result.url).toBe('https://cdn.example/marketing/1.4.7/entry.js')
+    })
+
+    test('⛔ its stylesheet is where a foundation build writes it, unless the site says where', () => {
+      const url = 'https://cdn.example/marketing/1.4.7/entry.js'
+      const cssUrl = 'https://cdn.example/marketing/1.4.7/assets/style.css'
+      expect(detectFoundationType(url, siteDir)).toEqual({ type: 'url', url, cssUrl })
+      expect(detectFoundationType({ url }, siteDir)).toEqual({ type: 'url', url, cssUrl })
+      const elsewhere = 'https://styles.example/marketing.css'
+      expect(detectFoundationType({ url, cssUrl: elsewhere }, siteDir).cssUrl).toBe(elsewhere)
+      expect(detectFoundationType({ url, css: elsewhere }, siteDir).cssUrl).toBe(elsewhere)
     })
 
     /**

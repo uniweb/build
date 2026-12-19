@@ -30,6 +30,7 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve, join } from 'node:path'
+import { foundationCssUrl } from '@uniweb/core/page-shell'
 import { classifyPackage } from '../utils/classify-package.js'
 
 /**
@@ -98,7 +99,7 @@ export function detectFoundationType(foundation, siteRoot, { served = null } = {
       return {
         type: 'url',
         url: foundation.url,
-        cssUrl: foundation.css || foundation.cssUrl || null
+        cssUrl: foundation.css || foundation.cssUrl || foundationCssUrl(foundation.url)
       }
     }
     // Object form with name
@@ -110,12 +111,12 @@ export function detectFoundationType(foundation, siteRoot, { served = null } = {
 
   // Check if it's a URL
   if (name.startsWith('http://') || name.startsWith('https://')) {
-    // Try to infer CSS URL from JS URL
-    const cssUrl = name.replace(/\.js$/, '.css').replace(/foundation\.js/, 'assets/style.css')
+    // Its stylesheet is where every foundation build writes it. ⛔ Until 2026-12-19 this guessed
+    // `entry.css`, beside the entry, so a site naming its foundation by address had no styles.
     return {
       type: 'url',
       url: name,
-      cssUrl
+      cssUrl: foundationCssUrl(name)
     }
   }
 
@@ -144,7 +145,7 @@ export function detectFoundationType(foundation, siteRoot, { served = null } = {
     // the site is on where this version is served, for its one dev server. The answer names
     // the ref it is for, so it resolves the DECLARED foundation and can substitute no other.
     if (served?.url && served.ref === name) {
-      return { type: 'url', url: served.url, cssUrl: served.cssUrl || null, served: name }
+      return { type: 'url', url: served.url, cssUrl: served.cssUrl || foundationCssUrl(served.url), served: name }
     }
     if (served?.ref) {
       throw new Error(

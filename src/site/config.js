@@ -23,6 +23,7 @@
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { resolve, dirname, join } from 'node:path'
 import yaml from 'js-yaml'
+import { foundationCssUrl } from '@uniweb/core/page-shell'
 import { YAML_OPTIONS } from '../utils/yaml-schema.js'
 import { unreadFolders, unreadFoldersWarning, unreadLibraries, unreadLibrariesWarning } from '../foundation/stale-sources.js'
 import {
@@ -51,6 +52,9 @@ import { devServerRecordPlugin, requestedDevPort } from './dev-server.js'
 import { servedFiles, servedPackages } from './served-files.js'
 import { refuseSearchOption } from './search-declared.js'
 import { requireVite } from '../vite-version.js'
+
+/** Where a site's dev server answers for the project's own foundation when a page loads it by address. */
+const LOCAL_FOUNDATION_PATH = '/foundation'
 
 /**
  * Normalize a base path for Vite compatibility
@@ -359,7 +363,7 @@ export async function defineSiteConfig(options = {}) {
       foundationDevPlugin({
         name: foundationInfo.name,
         path: foundationInfo.path,
-        serve: '/foundation',
+        serve: LOCAL_FOUNDATION_PATH,
         watch: true,
         backendAddress
       }),
@@ -535,10 +539,15 @@ export async function defineSiteConfig(options = {}) {
   // document origin and applies no base of its own. That is what makes the
   // primary foundation and every extension follow one rule; they used to
   // differ. See site/extension-urls.js.
+  //
+  // ⛔ Until 2026-12-19 a project's own foundation was asked for as `foundation.js`, which no
+  // foundation build writes since it became `entry.js`, so a site's `dev:runtime` script showed an error
+  // where its page should be.
+  const foundationUrl = foundationInfo.url || `${LOCAL_FOUNDATION_PATH}/entry.js`
   const foundationConfig = resolveModuleUrl({
     mode: isRuntimeMode ? 'runtime' : 'bundled',
-    url: foundationInfo.url || '/foundation/foundation.js',
-    cssUrl: foundationInfo.cssUrl || '/foundation/assets/style.css'
+    url: foundationUrl,
+    cssUrl: foundationInfo.cssUrl || foundationCssUrl(foundationUrl)
   }, base)
 
   // ⭐ MERGED THE WAY VITE MERGES A CONFIG: a list the site names is added to the one here, and a value
