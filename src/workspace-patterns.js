@@ -34,16 +34,22 @@ const YAML_OPTIONS = Object.freeze({ schema: yaml.CORE_SCHEMA.extend({ implicit:
 
 /**
  * The package patterns a workspace declares, and the file they are read from:
- * pnpm-workspace.yaml when the workspace has one, else package.json's `workspaces`.
+ * pnpm-workspace.yaml when it lists packages, else package.json's `workspaces`.
+ *
+ * ⭐ A pnpm-workspace.yaml WITH NO `packages:` LISTS NONE, AND SAYS NOTHING ABOUT A WORKSPACE. Since
+ * pnpm 10 it is also where pnpm keeps its settings, for a single package too: `pnpm approve-builds`
+ * writes one. ⛔ Until 2026-12-19 the file alone meant a workspace, so a foundation in a repo of its
+ * own stopped building once pnpm had saved a setting: "No foundations found in workspace".
  *
  * @param {string} rootDir
- * @returns {{ source: string|null, patterns: string[] }}
+ * @returns {{ source: string|null, patterns: string[] }} `source` is null for a folder that declares
+ *   no workspace
  */
 export function readWorkspacePatterns(rootDir) {
   const ymlPath = join(rootDir, WORKSPACE_FILE)
   if (existsSync(ymlPath)) {
     const doc = yaml.load(readFileSync(ymlPath, 'utf8'), YAML_OPTIONS)
-    return { source: WORKSPACE_FILE, patterns: strings(doc?.packages) }
+    if (doc?.packages !== undefined) return { source: WORKSPACE_FILE, patterns: strings(doc.packages) }
   }
   try {
     const pkg = JSON.parse(readFileSync(join(rootDir, 'package.json'), 'utf8'))
@@ -52,6 +58,22 @@ export function readWorkspacePatterns(rootDir) {
     // No package.json, or not JSON — a workspace with no packages declared.
   }
   return { source: null, patterns: [] }
+}
+
+/**
+ * Whether a folder is the root of a workspace: it declares which packages the workspace holds, even
+ * if none yet. A workspace file that can't be parsed counts, so that whoever reads the packages says
+ * what is wrong with it.
+ *
+ * @param {string} dir
+ * @returns {boolean}
+ */
+export function isWorkspaceRoot(dir) {
+  try {
+    return readWorkspacePatterns(dir).source !== null
+  } catch {
+    return true
+  }
 }
 
 /**

@@ -43,30 +43,19 @@
  * could not find. The rule was written three times — this lookup, `add`'s check
  * and `doctor`'s parsing of the URL — and they disagreed. It is written once now.
  *
- * Node built-ins only, beside the leaf classifier, so any lane can import it
+ * Node built-ins and js-yaml only, beside the leaf classifier, so any lane can import it
  * without pulling in Vite.
  */
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { classifyPackage } from '../utils/classify-package.js'
+import { isWorkspaceRoot } from '../workspace-patterns.js'
 import { stripBasePath } from './extension-urls.js'
 
-/** A folder holding a workspace manifest — what the CLI finds a workspace by. */
-function isWorkspaceRoot(dir) {
-  if (existsSync(join(dir, 'pnpm-workspace.yaml'))) return true
-  const pkgPath = join(dir, 'package.json')
-  if (!existsSync(pkgPath)) return false
-  try {
-    return Array.isArray(JSON.parse(readFileSync(pkgPath, 'utf8')).workspaces)
-  } catch {
-    return false
-  }
-}
-
 /**
- * The workspace a folder is in: the nearest folder at or above it that holds a workspace manifest,
- * the marker the CLI finds a workspace by. Null when no workspace holds it.
+ * The workspace a folder is in: the nearest folder at or above it that lists a workspace's packages,
+ * which is what the CLI finds a workspace by. Null when no workspace holds it.
  *
  * @param {string} fromDir
  * @returns {string|null}
