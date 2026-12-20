@@ -39,6 +39,7 @@ import { crawlerFiles, sitemapEntriesOf } from './site/seo-files.js'
 import { agentFiles } from './site/projections.js'
 import { recordProjections, compiledData } from './site/record-projections.js'
 import { absoluteUrl } from '@uniweb/core/site-address'
+import { rendererModules } from './renderer-modules.js'
 
 /**
  * Resolve an extension URL to the file prerender imports.
@@ -46,9 +47,10 @@ import { absoluteUrl } from '@uniweb/core/site-address'
  *
  * ⭐ AN EXTENSION IS IMPORTED FROM ITS OWN BUILD, as the primary foundation is
  * (`<foundation>/dist/entry.js`, in prerenderSite). A foundation build leaves its
- * externals — `@uniweb/core`, `react`, `react/jsx-runtime` — as bare imports, and
- * Node resolves them from where the FILE sits: inside the extension's own
- * package, which depends on them.
+ * externals — `@uniweb/core`, `react`, `react/jsx-runtime` — as bare imports, which
+ * the renderer's own copies answer (`./renderer-modules.js`). Before Node 22.15
+ * they resolve from where the FILE sits: inside the extension's own package, which
+ * depends on them.
  *
  * ⛔ Not from the copy the site build emits into `dist/` (site/emit-extensions.js).
  * That copy is the browser's, which resolves the same imports through the page's
@@ -915,6 +917,16 @@ function getOutputPath(distDir, route) {
  * @returns {Promise<{pages: number, files: string[]}>}
  */
 export async function prerenderSite(siteDir, options = {}) {
+  const modules = rendererModules()
+  try {
+    return await prerenderPages(siteDir, options, modules)
+  } finally {
+    modules.end()
+  }
+}
+
+// `modules`: where the foundation's and the extensions' shared imports are answered (`./renderer-modules.js`).
+async function prerenderPages(siteDir, options, modules) {
   const {
     foundationDir = join(siteDir, '..', 'foundation'),
     onProgress = () => {},
@@ -985,8 +997,8 @@ export async function prerenderSite(siteDir, options = {}) {
   if (!existsSync(foundationPath)) {
     throw new Error(`Foundation not found at: ${foundationPath}. Build foundation first.`)
   }
-  const foundationUrl = pathToFileURL(foundationPath).href
-  const foundation = await import(foundationUrl)
+  modules.share(dirname(foundationPath))
+  const foundation = await import(pathToFileURL(foundationPath).href)
 
   // Pre-render each locale
   const renderedFiles = []
@@ -1084,6 +1096,7 @@ export async function prerenderSite(siteDir, options = {}) {
         try {
           const url = typeof ext === 'string' ? ext : ext.url
           const extPath = resolveExtensionPath(url, distDir, projectRoot, siteContent.config?.base)
+          if (existsSync(extPath)) modules.share(dirname(extPath))
           const extModule = await import(pathToFileURL(extPath).href)
           loadedExtensions.push(extModule)
           onProgress(`  Extension loaded: ${url}`)
