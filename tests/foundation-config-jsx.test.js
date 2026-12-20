@@ -25,26 +25,28 @@
 
 const SCHEMA = resolve(fileURLToPath(import.meta.url), '../../src/schema.js')
 
-/** Load a fixture through the real Node ESM loader, not vitest's. */
-function loadInRealNode(dir) {
+/** Load a fixture through the real Node ESM loader, not vitest's, `times` at once. */
+function loadInRealNode(dir, times = 1) {
   const out = execFileSync(
     process.execPath,
     [
       '--input-type=module',
       '-e',
       `const { loadFoundationConfig } = await import(${JSON.stringify(SCHEMA)});
-       try { process.stdout.write(JSON.stringify({ ok: true, cfg: await loadFoundationConfig(${JSON.stringify(dir)}) },
-         (k, v) => (typeof v === 'function' ? '[fn]' : v))) }
-       catch (e) { process.stdout.write(JSON.stringify({ ok: false, message: e.message })) }`,
+       try {
+         const all = await Promise.all(Array.from({ length: ${times} }, () => loadFoundationConfig(${JSON.stringify(dir)})))
+         process.stdout.write(JSON.stringify({ ok: true, cfg: all[0], names: all.map((c) => c.name) },
+           (k, v) => (typeof v === 'function' ? '[fn]' : v)))
+       } catch (e) { process.stdout.write(JSON.stringify({ ok: false, message: e.message })) }`,
     ],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
   )
   return JSON.parse(out)
 }
 
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, statSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { loadFoundationConfig } from '../src/schema.js'
 
@@ -125,6 +127,40 @@ describe('loadFoundationConfig with a JSX import', () => {
     expect(loadInRealNode(dir).ok).toBe(true)
 
     expect(readdirSync(dir).filter((f) => f.includes('uniweb-config'))).toEqual([])
+  })
+
+  // ⛔ The folder's time is how the CLI sees a source file that is gone, so a copy written there
+  // and removed made the build look stale: a foundation like this one was rebuilt before every
+  // build of a site, and two sites built side by side each rebuilt it.
+  it("writes nothing in the foundation's folder, so reading it doesn't make its build stale", () => {
+    const dir = fixture({
+      'Ref.jsx': `export const Ref = () => <i />`,
+      'main.js': `import { Ref } from './Ref.jsx'\n${VARS}\nexport default { defaultInsets: { Ref } }`,
+    })
+    const time = () => statSync(dir, { bigint: true }).mtimeNs
+    const before = time()
+
+    expect(loadInRealNode(dir).ok).toBe(true)
+
+    expect(time()).toBe(before)
+  })
+
+  it("gives the config its own address as import.meta.url, wherever Node read it from", () => {
+    const dir = fixture({
+      'Ref.jsx': `export const Ref = () => <i />`,
+      'main.js': `import { Ref } from './Ref.jsx'\nexport default { name: import.meta.url, defaultInsets: { Ref } }`,
+    })
+
+    expect(loadInRealNode(dir).cfg.name).toBe(pathToFileURL(join(dir, 'main.js')).href)
+  })
+
+  it('reads one config several times at once', () => {
+    const dir = fixture({
+      'Ref.jsx': `export const Ref = () => <i />`,
+      'main.js': `import { Ref } from './Ref.jsx'\nexport default { name: 'Often', defaultInsets: { Ref } }`,
+    })
+
+    expect(loadInRealNode(dir, 8).names).toEqual(Array(8).fill('Often'))
   })
 
   it('takes the fast path for a plain config — no bundle, no artifact', async () => {

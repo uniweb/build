@@ -9,9 +9,9 @@
  * - nested, at any depth: meta.js required for addressability
  */
 
-import { readdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isFontVar } from '@uniweb/theming'
 import { join, dirname, extname, basename, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -476,8 +476,8 @@ function warnMisplacedCapabilities(module, filePath) {
  *
  * React stays external because Node imports it happily and it is the bulk of
  * the graph; everything else is inlined so no `.jsx` survives to be resolved
- * at run time. The temp file is written beside the config so bare specifiers
- * still resolve from the project's own `node_modules`.
+ * at run time. What Node imports is a copy (`configCopyPath`), so `import.meta.url`
+ * is defined as the config's own address, which a path written against it needs.
  */
 async function importFoundationConfig(filePath) {
   // ⭐ IMPORTED BY CONTENT, as `loadMetaFile` imports `meta.js`: Node caches a module
@@ -492,10 +492,7 @@ async function importFoundationConfig(filePath) {
     if (!isUnparseableByNode(error)) throw error
 
     const esbuild = (await import('esbuild')).default ?? (await import('esbuild'))
-    const outfile = join(
-      dirname(filePath),
-      `.${basename(filePath)}.uniweb-config.${process.pid}.mjs`,
-    )
+    const outfile = await configCopyPath(filePath)
     try {
       await esbuild.build({
         entryPoints: [filePath],
@@ -504,6 +501,7 @@ async function importFoundationConfig(filePath) {
         format: 'esm',
         platform: 'node',
         jsx: 'automatic',
+        define: { 'import.meta.url': JSON.stringify(pathToFileURL(filePath).href) },
         // Node can load these as-is, and they dominate the graph.
         external: ['react', 'react/*', 'react-dom', 'react-dom/*'],
         logLevel: 'silent',
@@ -523,6 +521,38 @@ async function importFoundationConfig(filePath) {
       await rm(outfile, { force: true }).catch(() => {})
     }
   }
+}
+
+/**
+ * Where the transpiled copy of a config goes: `.uniweb-temp/` in the nearest
+ * `node_modules` above it, where a bare import resolves as it does from the
+ * config itself, as Vite does with its own config. Beside the config only where
+ * there is none (Yarn's Plug'n'Play) or it can't be written to. Each read has a
+ * name of its own, so two at once never remove each other's.
+ *
+ * ⛔ Until 2026-12-20 it was always written beside the config, which moved that
+ * folder's time, and a folder newer than the build is how a deleted source file
+ * makes a build stale (the CLI's `foundation-freshness.js`). So a foundation
+ * whose `main.js` imports a component was rebuilt before every build of a site,
+ * and since Vite 8.4 refuses a second build of a project while one is running,
+ * two sites sharing one could not be built side by side.
+ */
+async function configCopyPath(filePath) {
+  const name = `${basename(filePath)}.${randomUUID()}.mjs`
+  for (let dir = dirname(filePath); ; dir = dirname(dir)) {
+    const modules = join(dir, 'node_modules')
+    if (existsSync(modules)) {
+      const temp = join(modules, '.uniweb-temp')
+      try {
+        await mkdir(temp, { recursive: true })
+        return join(temp, name)
+      } catch {
+        break
+      }
+    }
+    if (dirname(dir) === dir) break
+  }
+  return join(dirname(filePath), `.${name}`)
 }
 
 /**
