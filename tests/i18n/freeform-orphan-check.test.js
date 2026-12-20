@@ -52,6 +52,7 @@ const manifestOf = () => {
 }
 const orphaned = () => warnings.filter((m) => m.includes('orphaned')).map((m) => m.replace(/^.*orphaned: /, ''))
 const stale = () => warnings.filter((m) => m.includes('stale')).map((m) => m.replace(/^.*stale: /, '').replace(/ \(.*$/, ''))
+const notRead = () => warnings.filter((m) => m.includes('not read')).map((m) => m.replace(/^.*not read: /, ''))
 
 beforeEach(() => {
   ROOT = mkdtempSync(join(tmpdir(), 'freeform-orphans-'))
@@ -144,6 +145,18 @@ describe('a translation of a draft section', () => {
     await run()
     expect(orphaned()).toEqual(['es/pages/about/faq.md'])
   })
+
+  it('a new one is not named as read by no page either', async () => {
+    source({ '2-faq.md': '---\nhidden: true\n---\n\nQuestions\n' })
+    w('locales/freeform/es/pages/about/faq.md', 'Preguntas\n')
+    await run()
+    expect(notRead()).toEqual([])
+    // CONTROL — one no section of the source holds is
+    source({})
+    rmSync(join(ROOT, 'pages/about/2-faq.md'))
+    await run()
+    expect(notRead()).toEqual(['es/pages/about/faq.md. No page has a section it translates there.'])
+  })
 })
 
 // ⛔ A NEW FREE-FORM FILE WAS NEVER REGISTERED. The build registers a translation it finds
@@ -182,10 +195,12 @@ describe('a new free-form file is registered by the build', () => {
     expect(stale()).toEqual(['es/pages/about/story.md'])
   })
 
-  it('a file that translates no section is not registered', async () => {
+  it('a file that translates no section is not registered, and is named as read by no page', async () => {
     w('locales/freeform/es/pages/about/nowhere.md', 'Nada\n')
     await run()
     expect(Object.keys(manifestOf())).toEqual(['pages/about/story.md'])
+    // ⛔ Until 2026-12-20 it was passed by without a word.
+    expect(notRead()).toEqual(['es/pages/about/nowhere.md. No page has a section it translates there.'])
   })
 })
 
@@ -254,5 +269,82 @@ describe('a page with a parameter in its route', () => {
     expect(warnings.join('\n')).toContain('move it to es/pages/blog/[slug]/article.md')
     // So `prune --freeform`, which deletes what it is told is orphaned, leaves it.
     expect(freeformSourceIndex(posts()).canJudge('pages/blog/:slug/article.md')).toBe(false)
+  })
+})
+
+// ⛔ A TRANSLATION KEPT WHERE ITS PAGE'S OWN FILES ARE WAS READ BY NOTHING, AND NOTHING SAID SO. A
+// translation sits at its page's route. The homepage's route is `/`, so its sections' translations
+// are directly under `pages/`: one kept under the homepage's directory (`pages/home/hero.md`) showed
+// in no language, a build passed it by without a word, and `uniweb i18n status --freeform` listed
+// it as having no source to compare with. So with a number that orders a directory or a section,
+// which is no part of its name. Found on a site ported with its translations, 2026-12-20.
+describe('a translation kept under its page’s directory rather than at its route', () => {
+  const site = () => ({
+    config: { name: 'T' },
+    pages: [
+      { route: '/', sourcePath: '/home', isIndex: true, title: 'Home', sections: [section('hero', 'Hello')] },
+      { route: '/about', id: 'ae274cc8', title: 'About', sections: [section('story', 'Our story')] },
+    ],
+  })
+  const homeHero = () => JSON.stringify(JSON.parse(readFileSync(join(ROOT, 'dist/es/site-content.json'), 'utf8')).pages[0].sections[0].content)
+
+  it('the homepage’s is read directly under pages/', async () => {
+    w('dist/site-content.json', site())
+    w('locales/freeform/es/pages/hero.md', 'Hola\n')
+    await run()
+    expect(homeHero()).toContain('Hola')
+    expect(notRead()).toEqual([])
+  })
+
+  it('one under the homepage’s directory, or with its numbers, is named with where it goes', async () => {
+    w('dist/site-content.json', site())
+    w('locales/freeform/es/pages/home/hero.md', 'Hola\n')
+    w('locales/freeform/es/pages/2-about/1-story.md', 'Nuestra historia\n')
+    await run()
+    // CONTROL — nothing reads it there
+    expect(homeHero()).not.toContain('Hola')
+    expect(notRead().map((m) => m.replace(/\. .*: move it to /, ' → '))).toEqual([
+      'es/pages/2-about/1-story.md → es/pages/about/story.md',
+      'es/pages/home/hero.md → es/pages/hero.md',
+    ])
+    // Not registered, and never called orphaned: it holds a translation, in the wrong place.
+    expect(Object.keys(manifestOf())).toEqual(['pages/about/story.md'])
+    expect(orphaned()).toEqual([])
+  })
+
+  it('one the manifest lists is named the same way, and not called orphaned', async () => {
+    w('dist/site-content.json', site())
+    w('locales/freeform/es/pages/home/hero.md', 'Hola\n')
+    w('locales/freeform/es/.manifest.json', {
+      'pages/about/story.md': { hash: computeSourceHash(STORY), recorded: '2025-01-28' },
+      'pages/home/hero.md': { hash: computeSourceHash(doc('Hello')), recorded: '2025-01-28' },
+    })
+    await run()
+    expect(orphaned()).toEqual([])
+    expect(notRead()).toHaveLength(1)
+    expect(notRead()[0]).toMatch(/^es\/pages\/home\/hero\.md\. .*move it to es\/pages\/hero\.md$/)
+  })
+
+  it('readAt says where a page reads it, and canJudge never calls it orphaned', () => {
+    const { readAt, canJudge } = freeformSourceIndex(site())
+    expect(readAt('pages/home/hero.md')).toBe('pages/hero.md')
+    expect(readAt('pages/1-home/hero.md')).toBe('pages/hero.md')
+    expect(readAt('pages/home/1-hero.md')).toBe('pages/hero.md')
+    expect(readAt('pages/3-about/story.md')).toBe('pages/about/story.md')
+    // A path a page reads, and one no page would read anywhere, have no other place.
+    expect(readAt('pages/hero.md')).toBeNull()
+    expect(readAt('pages/home/gone.md')).toBeNull()
+    expect(readAt('page-ids/ae274cc8/story.md')).toBeNull()
+    expect(canJudge('pages/home/hero.md')).toBe(false)
+    expect(canJudge('pages/home/gone.md')).toBe(true)
+  })
+
+  it('a digit that is part of a name stays in it', () => {
+    const named = site()
+    named.pages.push({ route: '/3d-printing', title: '3D', sections: [section('intro', 'Intro')] })
+    const { readAt, validPaths } = freeformSourceIndex(named)
+    expect(validPaths.has('pages/3d-printing/intro.md')).toBe(true)
+    expect(readAt('pages/3d-printing/intro.md')).toBeNull()
+    expect(readAt('pages/2-3d-printing/intro.md')).toBe('pages/3d-printing/intro.md')
   })
 })

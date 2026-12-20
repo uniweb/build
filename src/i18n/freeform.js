@@ -27,6 +27,7 @@ import { parseFrontmatter, OPENS_WITH_DIVIDER } from '../utils/frontmatter.js'
 import { computeSourceHash } from './freeform-manifest.js'
 import { RECORD_LOCALES_DIR } from './locales.js'
 import { layoutAreaRoute } from '../site/layout-folder.js'
+import { parseNumericPrefix } from '../utils/numeric-prefix.js'
 import { warnOutsideVocabulary } from '../site/vocabulary-warnings.js'
 import { markdownToProseMirror } from '@uniweb/content-reader'
 import { placeKey, translationContext } from './extract.js'
@@ -436,7 +437,16 @@ function freeformSections(siteContent) {
  *     whose sections the content does not carry — as a prerendered site's split
  *     `site-content.json` does not. A record's (`records/…`) is read from records this
  *     content does not hold. A check that cannot see the source must never call its
- *     translation orphaned: `prune --freeform` deletes what it is told is.
+ *     translation orphaned: `prune --freeform` deletes what it is told is. Nor one `readAt`
+ *     places, which is a translation kept in the wrong place;
+ *   - `readAt(path)` — where a page reads the translation a file at `path` holds, when `path`
+ *     names that page by its directory rather than by its route, or null. Two directory names
+ *     are never a route's: the homepage's, whose route is `/`, so its sections' translations
+ *     are directly under `pages/` (`pages/home/hero.md` is read at `pages/hero.md`), and a
+ *     number that orders a directory or a section (`pages/2-about/1-story.md` at
+ *     `pages/about/story.md`, `parseNumericPrefix`). Nothing reads such a file, and nothing
+ *     said so: ⛔ until 2026-12-20 `status --freeform` listed one as having no source to
+ *     compare with, and a build passed it by without a word.
  *
  * ⚠️ The rules are one; the content is the caller's. The CLI's commands pass the site's
  * SOURCE, collected as `uniweb i18n extract` collects it, `hidden:` pages and sections
@@ -447,7 +457,7 @@ function freeformSections(siteContent) {
  *
  * @param {Object} siteContent - collected site content
  * @returns {{ validPaths: Set<string>, sourceHashes: Object<string, string>, places: Object<string, string>,
- *   canJudge: (path: string) => boolean }}
+ *   canJudge: (path: string) => boolean, readAt: (path: string) => string|null }}
  */
 export function freeformSourceIndex(siteContent) {
   const validPaths = new Set()
@@ -468,13 +478,32 @@ export function freeformSourceIndex(siteContent) {
     for (const path of freeformPathsFor({ stableId: '_' }, page)) unseen.add(dirname(path))
   }
 
+  // The homepage's directory: where it was found, under the route it would otherwise have had.
+  const homeDirectory = siteContent?.pages?.find((page) => page?.route === '/' && page?.sourcePath)?.sourcePath
+  const homePrefix = homeDirectory ? `pages/${normalizeRouteForPath(homeDirectory)}/` : null
+
+  const readAt = (path) => {
+    if (typeof path !== 'string' || !path.startsWith('pages/') || validPaths.has(path)) return null
+    let at = (movedFreeformPath(path) ?? path)
+      .split('/')
+      .map((segment, i, all) => {
+        if (i === 0) return segment
+        if (i < all.length - 1) return parseNumericPrefix(segment).name
+        return `${parseNumericPrefix(segment.replace(/\.md$/, '')).name}.md`
+      })
+      .join('/')
+    if (homePrefix && at.startsWith(homePrefix)) at = `pages/${at.slice(homePrefix.length)}`
+    return at !== path && validPaths.has(at) ? at : null
+  }
+
   const canJudge = (path) =>
     typeof path === 'string' &&
     (path.startsWith('pages/') || path.startsWith('page-ids/')) &&
     !unseen.has(dirname(path)) &&
-    !movedFreeformPath(path)
+    !movedFreeformPath(path) &&
+    !readAt(path)
 
-  return { validPaths, sourceHashes, places, canJudge }
+  return { validPaths, sourceHashes, places, canJudge, readAt }
 }
 
 /**

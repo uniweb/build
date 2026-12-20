@@ -651,7 +651,25 @@ async function warnAboutFreeformIssues(locale, freeformDir, siteContent, inSourc
     // Every path the renderer reads a section's translation from, for every section it
     // translates, with the hash of each source — the index the CLI's free-form commands
     // judge by too (`freeformSourceIndex`).
-    const { validPaths, sourceHashes, canJudge } = freeformSourceIndex(siteContent)
+    const { validPaths, sourceHashes, canJudge, readAt } = freeformSourceIndex(siteContent)
+
+    // Where a translation no page reads where it is goes instead, when that can be told.
+    const notRead = (path) => {
+      // A parametric page's, at the path it had until 2026-12-09.
+      const moved = movedFreeformPath(path)
+      if (moved) {
+        return `A page with a parameter in its route keeps its translations under its directory's name: move it to ${locale}/${moved}`
+      }
+      // One under the homepage's directory, or a number that orders a directory or a section.
+      const at = readAt(path)
+      if (at) {
+        return (
+          `A translation sits at its page's route, the homepage's directly under pages/, and a number ` +
+          `that orders a directory or a section is no part of its name: move it to ${locale}/${at}`
+        )
+      }
+      return null
+    }
 
     // Check for stale translations
     const stale = await getStaleTranslations(freeformDir, sourceHashes)
@@ -667,13 +685,10 @@ async function warnAboutFreeformIssues(locale, freeformDir, siteContent, inSourc
     // judges. ⛔ Until 2026-10-27 each such translation was reported orphaned at every build.
     const orphaned = await getOrphanedTranslations(freeformDir, validPaths)
     for (const item of orphaned) {
-      // A parametric page's, at the path it had until 2026-12-09: nothing reads it there.
-      const moved = movedFreeformPath(item.path)
-      if (moved) {
-        console.warn(
-          `[i18n] Free-form translation not read: ${locale}/${item.path}. A page with a parameter in its ` +
-            `route keeps its translations under its directory's name: move it to ${locale}/${moved}`
-        )
+      // Nothing reads it there: said with where it goes, and never called orphaned.
+      const where = notRead(item.path)
+      if (where) {
+        console.warn(`[i18n] Free-form translation not read: ${locale}/${item.path}. ${where}`)
         continue
       }
       if (!canJudge(item.path)) continue
@@ -687,11 +702,24 @@ async function warnAboutFreeformIssues(locale, freeformDir, siteContent, inSourc
     const unregistered = await getUnregisteredTranslations(freeformDir, allPaths)
     for (const path of unregistered) {
       // Auto-register new free-form translations
-      const sourcePath = validPaths.has(path) ? path : null
-      if (sourcePath && sourceHashes[sourcePath]) {
-        await recordHash(freeformDir, path, sourceHashes[sourcePath])
-        console.log(`[i18n] Free-form translation registered: ${locale}/${path} (new file)`)
+      if (validPaths.has(path)) {
+        if (sourceHashes[path]) {
+          await recordHash(freeformDir, path, sourceHashes[path])
+          console.log(`[i18n] Free-form translation registered: ${locale}/${path} (new file)`)
+        }
+        continue
       }
+      // ⭐ A new file no page reads is said, as one in the manifest is. ⛔ Until 2026-12-20 it was
+      // passed by: a homepage section's translation kept under the homepage's directory
+      // (`pages/home/…`) showed in no language, and no build or command said why.
+      const where = notRead(path)
+      if (where) {
+        console.warn(`[i18n] Free-form translation not read: ${locale}/${path}. ${where}`)
+        continue
+      }
+      if (!canJudge(path)) continue
+      if (await inSource(path)) continue
+      console.warn(`[i18n] Free-form translation not read: ${locale}/${path}. No page has a section it translates there.`)
     }
   } catch (err) {
     // Non-fatal: just log and continue
