@@ -1250,7 +1250,7 @@ function briefBuilder(schema) {
  * @param {string|null} [options.locale] - the site's default language, which a query's `sort`
  *   collates texts in when it orders the compiled file
  * @param {boolean} [options.includeDrafts=false] - keep `draft: true` records: a preview
- *   (`pnpm dev`) or a check (`uniweb validate`). Off for anything a site DELIVERS — a
+ *   (`uniweb dev --hidden`) or a check (`uniweb validate`). Off for anything a site DELIVERS — a
  *   draft is a record that is not delivered while the site is published.
  * @param {Object} [options.dataSchemas] - normalized data schemas by ref, to deliver the
  *   records in; resolved from the site's foundation when absent (`resolveRecordSchemas`)
