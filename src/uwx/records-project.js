@@ -923,17 +923,19 @@ export function recordsToProject({ folderDoc, recordDocs = [], siteRoot, opts = 
       isNew = true
     }
 
-    // The free-form home for this record's content body (locale-independent); a
-    // target-locale full-doc body is written under locales/freeform/{locale}/here.
-    const freeformRelPath = buildFreeformRecordPath(schema, where.slug)
-
     // ⛔ The file gets the record's OWN id, never this backend's — a pull from a second
     // backend must not overwrite the identity the record already has.
     const toWrite = ownId && ownId !== theirs ? { ...document, $uuid: ownId } : document
     // The record's identity as the build keys its translations — the folder its file is in,
     // under `records/`, and its handle — so a translation that differs from one record to
     // another comes back as the author's `{ default, overrides }`.
-    const context = { key: [relative(recordsRoot, dirname(existing?.path ?? filePath)).split(sep).join('/'), where.slug].filter(Boolean).join('/') }
+    const dirs = relative(recordsRoot, dirname(existing?.path ?? filePath)).split(sep)
+    const context = { key: [...dirs, where.slug].filter(Boolean).join('/') }
+    // The free-form home for this record's content body (locale-independent): a target-locale
+    // full-doc body is written under locales/freeform/{locale}/ here, by the directory the record's
+    // file is in, where a build and a push read it. ⛔ Until 2026-12-19 it was under the type's full
+    // name (`records/acme/talk/` for a record in `records/talk/`), where no build looks.
+    const freeformRelPath = buildFreeformRecordPath(schemaForPoolDirs(dirs), where.slug)
     let status
     try {
       if (existing?.list) {

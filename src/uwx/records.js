@@ -45,7 +45,7 @@ import yaml from 'js-yaml'
 import { YAML_OPTIONS } from '../utils/yaml-schema.js'
 import { detectFoundationType } from '../site/foundation-ref.js'
 import { foundationSchemaJson } from '../site/queries-config.js'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 
 import { resolveQueriesConfig } from './queries-config.js'
 import { readEntityFile } from './entity-source.js'
@@ -69,7 +69,7 @@ import { markdownToProseMirror } from '@uniweb/content-reader'
 import { LOCALIZED_FIELD_ASSUMPTION } from './localize.js'
 import { siteSourceLocale } from './source-locale.js'
 import { readKept, restoreKept, recordFieldPlace, localizeScalar, localizeScalarList, localizeContentDoc, loadLocaleTranslations, discoverLocales, discoverFreeformLocales, localesDir, isLocalizedContent } from './locale-sync.js'
-import { loadFreeformRecord } from '../i18n/freeform.js'
+import { loadFreeformRecord, buildFreeformRecordPath } from '../i18n/freeform.js'
 import { isDraftRecord } from '../site/record-draft.js'
 import { LINK_MODEL, linkRecordRefusal } from './link-records.js'
 import { FILE_MODEL } from './file-records.js'
@@ -689,24 +689,34 @@ function missingIn(def, record, path, missing) {
   }
 }
 // Post-pass: override a collection record's localized CONTENT body with a per-locale
-// FREE-FORM body when `locales/freeform/{locale}/records/<schema>/<slug>.md` exists
+// FREE-FORM body when `locales/freeform/{locale}/records/<its directory>/<slug>.md` exists
 // — the override wins over the structural map, exactly like site-content sections
 // (site.js localizeContentTree). Only a `format: richtext` localized field can
 // take it (it is a PM doc on the wire; a markup `text` body stays a raw string).
 // Mutates the entity documents in place. Async — the free-form read hits the disk.
+//
+// ⭐ `schema` is the ref the records' DIRECTORY names, as a build looks a translation up
+// (`i18n/records.js`). ⛔ Until 2026-12-19 it was the type's full name, as a pull wrote it: for a
+// type of the foundation's own, in `records/talk/`, that is `records/acme/talk/`, so a translation
+// kept where a build reads it never went up, with nothing said. Returned: the files still under the
+// full name whose record has no other, since it would go up without its translation. None where that
+// directory holds records (`fullNameHeld`), whose translations are its own.
 async function applyFreeformRecordOverrides({
   entities,
+  schema,
   declaration,
+  fullNameHeld,
   sourceLocale,
   targetLocales,
   localesBase,
 }) {
+  const misplaced = []
   // The body target for a free-form override is the schema's CONTENT body field, wherever
   // a single section declares it — only a localized prosemirror one can take a per-locale
   // doc. ⛔ It looked in the brief alone until 2026-09-24, so `@std/article`'s
   // `article_body.content` never took its translation.
   const { target } = contentBodyTarget(declaration)
-  if (!target || !isProseMirrorField(target.field) || !target.field.localized) return
+  if (!target || !isProseMirrorField(target.field) || !target.field.localized) return misplaced
   const { section: sectionName, key: contentKey } = target
 
   for (const entity of entities) {
@@ -718,13 +728,19 @@ async function applyFreeformRecordOverrides({
     const sourceDoc = isLocalizedContent(localized) ? localized[sourceLocale] : localized
     for (const locale of targetLocales) {
       // loadFreeformRecord returns { content, frontmatter, … } — doc is `.content`.
-      const body = (await loadFreeformRecord({ slug: entity.slug }, entity.model, locale, localesBase))?.content
+      const found = await loadFreeformRecord({ slug: entity.slug }, schema, locale, localesBase)
+      if (!found && schema !== declaration.name && !fullNameHeld) {
+        const rel = buildFreeformRecordPath(declaration.name, entity.slug)
+        if (rel && existsSync(join(localesBase, 'freeform', locale, rel))) misplaced.push(`${locale}/${rel}`)
+      }
+      const body = found?.content
       if (!body) continue
       if (!isLocalizedContent(localized)) localized = { [sourceLocale]: sourceDoc }
       localized[locale] = body // free-form full body overrides the structural map
     }
     data[contentKey] = localized
   }
+  return misplaced
 }
 
 // --- orchestration (file I/O) ------------------------------------------------
@@ -1316,11 +1332,11 @@ export async function buildRecordEntities(siteRoot, opts = {}) {
       }
       producedBy.set(pooled.id, produced)
     }
-    readSchemas.push({ label, declaration, flat, sourceBySlug })
+    readSchemas.push({ schema, label, declaration, flat, sourceBySlug })
   }
   const refs = refResolver(readSchemas, recordMap, moved, shared)
 
-  for (const { label, declaration, flat, sourceBySlug } of readSchemas) {
+  for (const { schema, label, declaration, flat, sourceBySlug } of readSchemas) {
     const ownIds = new Map()
     const onWire = flat.map((rec) => {
       const own = typeof rec.$uuid === 'string' && rec.$uuid ? rec.$uuid : null
@@ -1343,13 +1359,23 @@ export async function buildRecordEntities(siteRoot, opts = {}) {
     // Free-form per-locale body overrides (a full localized doc beats the structural
     // map) — only meaningful for a multi-locale site with a prosemirror content field.
     if (targetLocales.length > 0) {
-      await applyFreeformRecordOverrides({
+      const misplaced = await applyFreeformRecordOverrides({
         entities: mappedOut.entities,
+        schema,
         declaration,
+        fullNameHeld: poolBySchema.has(declaration.name),
         sourceLocale,
         targetLocales,
         localesBase: localesDir(siteRoot),
       })
+      if (misplaced.length) {
+        const from = poolDirsForSchema(declaration.name).join('/')
+        refusals.push(
+          `${relative(siteRoot, localesDir(siteRoot))}/freeform/${misplaced[0]}${misplaced.length > 1 ? ` (and ${misplaced.length - 1} more)` : ''}: a record's ` +
+            `free-form translation is read under the record's own directory, \`${label}/\`, so this push would send the ` +
+            `record without it. Move what is there, in every language: \`uniweb i18n move records/${from} records/${label}\`.`
+        )
+      }
     }
     for (const e of mappedOut.entities) {
       const dupKey = `${e.model} ${e.id}`
