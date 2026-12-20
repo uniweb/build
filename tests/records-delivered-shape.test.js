@@ -343,11 +343,16 @@ describe('a reference to a draft is left out wherever the draft is (2026-12-19)'
     expect(talk.speaker).toEqual({ entity: 'OWN-SECRET', brief: { name: 'Not Announced' } })
   })
 
-  it('a name a delivered record has as well is that record', async () => {
+  it('a name a delivered record has as well is that record, inside a card too', async () => {
+    // Two files of one type can share a name: `ada.yml`, and a draft of another `ada` in `ada.md`.
     setup()
-    w('site/records/speaker/2026/ada.yml', 'name: Another Ada\ndraft: true\n')
+    w('fdn/schemas/speaker.yml', "name: speaker\nfields:\n  name: string\n  mentor: { ref: '@/speaker' }\n")
+    w('site/records/speaker/ada.yml', 'name: Ada Lovelace\nmentor: mary\n')
+    w('site/records/speaker/ada.md', '---\nname: Another Ada\ndraft: true\n---\n')
+    w('site/records/speaker/mary.yml', 'name: Mary Somerville\n')
+    w('site/records/speaker/mary.md', '---\nname: Another Mary\ndraft: true\n---\n')
     w('site/records/talk/opening.yml', 'title: Opening\nspeaker: ada\n')
-    expect((await compiled()).talk.speaker).toEqual({ brief: { name: 'Ada Lovelace' } })
+    expect((await compiled()).talk.speaker).toEqual({ brief: { name: 'Ada Lovelace', mentor: 'mary' } })
   })
 
   it('inside a list of rows, the row stays without it', async () => {
