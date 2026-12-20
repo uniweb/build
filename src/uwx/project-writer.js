@@ -18,12 +18,13 @@ import { YAML_OPTIONS } from '../utils/yaml-schema.js'
 import { proseMirrorToMarkdown, serializeFrontmatter } from '@uniweb/content-writer'
 import { markdownToProseMirror } from '@uniweb/content-reader'
 import { parseFrontmatter } from './entity-source.js'
+import { cutFrontmatter } from '../utils/frontmatter.js'
 import { canonicalJson, sameMarkdownDocument } from './same-content.js'
 import { spliceBody } from './body-splice.js'
 import { keepAuthoredRefs } from './asset-map.js'
 import { fileLinksIn } from '../site/file-links.js'
 import { parseNumericPrefix } from '../utils/numeric-prefix.js'
-import { renderEntityDocument } from './backfill.js'
+import { bodyText, entityToRecord, recordFileText } from './backfill.js'
 import { queriesYmlPath } from './queries-config.js'
 import { folderYmlPath } from '../site/records-config.js'
 import { editYamlText, YAML_DUMP_OPTS } from './yaml-edit.js'
@@ -494,9 +495,9 @@ export function writeThemeFile(siteRoot, theme) {
 }
 
 /**
- * Render a collection-record `document` a pull brought back to its source-file shape
- * (via renderEntityDocument) and write it idempotently. The record half of the
- * collections lane's write step.
+ * Write a record a pull brought back into its source file: what the entity says
+ * (`backfill.js::entityToRecord`), with everything the pull did not change left as the
+ * author wrote it.
  *
  * @param {object} opts
  * @param {string} opts.filePath
@@ -515,34 +516,51 @@ export function writeThemeFile(siteRoot, theme) {
  * @returns {'updated'|'unchanged'}
  */
 export function writeRecordFile({ filePath, document, declaration, format, sourceLocale = 'en', collector, freeformRelPath, refName, context = null }) {
-  const text = renderEntityDocument({ document, declaration, format, sourceLocale, collector, freeformRelPath, refName, context })
-  // ⭐ A record the pull did not change keeps the author's file — its key order, its blank lines, its
-  // quoting. ⛔ Until 2026-09-26 each one was re-rendered (measured on the `international` template).
-  let current = null
-  try {
-    current = readFileSync(filePath, 'utf8')
-  } catch {
-    // new file
-  }
-  if (current !== null && sameRecordText(current, text, format, filePath)) return 'unchanged'
-  return writeIfChanged(filePath, text)
+  // ⭐ A RECORD'S FILE KEEPS WHAT THE PULL DID NOT CHANGE, as a section's and a config file's do: each
+  // rich text that reads as what is stored, and, in one that changed, every key, comment and paragraph
+  // around the change. ⛔ Until 2026-12-20 the file was rendered whole from the entity and compared with
+  // that rendering, so a text our writer writes otherwise than its author — a list line that ends in two
+  // spaces — was never unchanged, and one word changed in the app reformatted the whole file.
+  const prior = readRecordText(filePath, format)
+  const authored = prior && ((key, doc) => textsUnder(prior.data, key).find((text) => sameMarkdownDocument(text, doc)))
+  const said = entityToRecord({ document, declaration, format, sourceLocale, collector, freeformRelPath, refName, context, authored })
+  if (!prior) return writeIfChanged(filePath, recordFileText(said, format))
+  const { record, body, bodyDoc } = said
+  const keepsBody = format !== 'md' || saysBody(prior.body, body, bodyDoc)
+  const keepsData = canonicalJson(record) === canonicalJson(prior.data)
+  if (keepsBody && keepsData) return 'unchanged'
+  if (format === 'json') return writeIfChanged(filePath, recordFileText(said, format))
+  const data = keepsData ? prior.yaml : (editYamlText(prior.yaml, prior.data, record, YAML_DUMP_OPTS) ?? yaml.dump(record))
+  if (format !== 'md') return writeIfChanged(filePath, data)
+  const text = keepsBody ? prior.body : bodyText((bodyDoc && spliceBody(prior.body, bodyDoc)) ?? body)
+  return writeIfChanged(filePath, `${prior.open}${data}${prior.close}${text}`)
 }
 
-// Do two renderings of a record file say the same thing — the same data, and a body that parses to
-// the same document?
-function sameRecordText(a, b, format, filePath) {
+// A record's file as its author left it: its data, the YAML it is written in, and a markdown one's body
+// with the fences around its front matter. Null for a file that is not there, or whose data cannot be
+// read: there is nothing to keep.
+function readRecordText(filePath, format) {
   try {
-    if (format === 'md') {
-      const x = parseFrontmatter(a, filePath)
-      const y = parseFrontmatter(b, filePath)
-      if (canonicalJson(x.frontmatter) !== canonicalJson(y.frontmatter)) return false
-      const bx = (x.body || '').trim()
-      const by = (y.body || '').trim()
-      return bx === by || sameMarkdownDocument(bx, markdownToProseMirror(by))
-    }
-    const parse = format === 'json' ? JSON.parse : (t) => yaml.load(t, YAML_OPTIONS)
-    return canonicalJson(parse(a)) === canonicalJson(parse(b))
+    const text = readFileSync(filePath, 'utf8').replace(/\r\n/g, '\n')
+    if (format === 'json') return { data: JSON.parse(text) }
+    if (format !== 'md') return { data: yaml.load(text, YAML_OPTIONS), yaml: text }
+    const cut = cutFrontmatter(text, filePath) ?? { open: '---\n', yaml: '', close: '---\n', body: `\n${text.replace(/^\n+/, '')}` }
+    return { data: cut.value ?? {}, yaml: cut.yaml, open: cut.open, close: cut.close.replace(/\n?$/, '\n'), body: cut.body }
   } catch {
-    return false
+    return null
   }
+}
+
+// Each text a record holds under `key`, at any depth: the same field of a list's items, too.
+function textsUnder(value, key) {
+  if (Array.isArray(value)) return value.flatMap((v) => textsUnder(v, key))
+  if (!isPlainObject(value)) return []
+  return Object.entries(value).flatMap(([k, v]) => (k === key && typeof v === 'string' ? [v] : textsUnder(v, key)))
+}
+
+// Whether a markdown record's body says what the entity holds: the text itself, or one that reads to the
+// same document — the stored one, or the one our writer's text reads to.
+function saysBody(authored, body, doc) {
+  if (authored.trim() === body.trim()) return true
+  return Boolean(doc && sameMarkdownDocument(authored, doc)) || sameMarkdownDocument(authored, markdownToProseMirror(body))
 }

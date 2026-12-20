@@ -16,13 +16,14 @@
 //     a record of that model lives (`site.yml::paths.records` moves it). Not from any
 //     query: a query has no directory, and which query selects a record is not a
 //     fact about it.
-//   - an existing local file carrying the same `$uuid` is re-rendered in place;
+//   - an existing local file carrying the same `$uuid` is edited in place, what the pull
+//     did not change left as its author wrote it (`writeRecordFile`);
 //     otherwise a new single-record file is placed at `<slug>.<ext>`, its format
 //     matched to the schema folder's existing files, else markdown when the schema
 //     has a content body field, else YAML.
 //
-// Field rendering reuses renderEntityDocument (via writeRecordFile), which writes the
-// record in its schema's layout — flat, or by section — with localized unwrap, date
+// What a record says is read off the entity by `entityToRecord` (`./backfill.js`), in its
+// schema's layout — flat, or by section — with localized unwrap, date
 // handling and content-body→body inverted. Asset paths
 // are restored before it runs (`restoreAssetRefs`), as the content lane does.
 //
@@ -51,7 +52,6 @@ import { contentBodyTarget } from './record-layout.js'
 import { qualifyRef } from '@uniweb/schemas/refs'
 import { unresolveSelfScope, ownSchemaNames, refuseOrgOption } from './self-scope.js'
 import { parseCatalogRef } from '../site/foundation-ref.js'
-import { renderEntityDocument } from './backfill.js'
 import { labelForFile } from '../site/entry-label.js'
 import { LINK_MODEL, writeLinkRecords } from './link-records.js'
 import { FILE_MODEL, filesToPull } from './file-records.js'

@@ -289,7 +289,41 @@ const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArr
  *        it has no name for is written as the uuid.
  * @returns {string} the source-file text
  */
-export function renderEntityDocument({ document, declaration, format, sourceLocale = 'en', collector, freeformRelPath, refName, context = null }) {
+export function renderEntityDocument({ format, ...entity }) {
+  return recordFileText(entityToRecord({ ...entity, format }), format)
+}
+
+/**
+ * The text of a record file that has nothing to keep — a new one, or one whose own text cannot be edited.
+ *
+ * @param {{ record: object, body: string }} said - as `entityToRecord` reads it off the entity
+ * @param {'yaml'|'json'|'md'} format
+ */
+export function recordFileText({ record, body }, format) {
+  if (format === 'json') return JSON.stringify(record, null, 2) + '\n'
+  // ⭐ A markdown one is written as a section is (`project-writer.js::assembleSection`): a blank line after
+  // the front matter, and a final newline. ⛔ Until 2026-10-17 it had neither, so a pull that rewrote an
+  // edited record took both out of the author's file.
+  return format === 'md' ? `---\n${yaml.dump(record)}---\n${bodyText(body)}` : yaml.dump(record)
+}
+
+/** A markdown record's body as its file holds it, under the front matter; nothing for one that says nothing. */
+export function bodyText(body) {
+  const text = String(body ?? '').replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, '')
+  return text ? `\n${text}\n` : ''
+}
+
+/**
+ * What an entity says in its record's file, before it is written (`renderEntityDocument` has the layout,
+ * and the other parameters).
+ *
+ * @param {(key: string, doc: object) => string|null|undefined} [params.authored] - the text the file
+ *        already has for a rich-text field that says `doc`, which the field then keeps
+ * @returns {{ record: object, body: string, bodyDoc: object|null }} `record`: the file's data, or a
+ *        markdown file's front matter; `body`: a markdown file's, with the document it was made from where
+ *        the field is rich text (`bodyDoc`)
+ */
+export function entityToRecord({ document, declaration, format, sourceLocale = 'en', collector, freeformRelPath, refName, context = null, authored = null }) {
   const layout = recordFileLayout(declaration)
   if (layout.sections.length === 0) {
     throw new Error('uwx/render: the data schema declares no sections')
@@ -303,7 +337,7 @@ export function renderEntityDocument({ document, declaration, format, sourceLoca
   // The content body field, wherever its single section is: a markdown file's body, and the field
   // a free-form translation is of, whatever the file's format.
   const { target } = contentBodyTarget(declaration)
-  const dec = { sourceLocale, collector, freeformRelPath, refName, context, bodyAt: target, lifted: format === 'md', body: '' }
+  const dec = { sourceLocale, collector, freeformRelPath, refName, context, authored, bodyAt: target, lifted: format === 'md', body: '', bodyDoc: null }
 
   const record = {}
   if (document?.$uuid) record.$uuid = document.$uuid
@@ -328,16 +362,7 @@ export function renderEntityDocument({ document, declaration, format, sourceLoca
   // carries no key and writes no `draft:`, so a record re-enabled on the backend
   // comes back without the line.
   if (document?.$disabled === true) record.draft = true
-
-  if (format === 'json') return JSON.stringify(record, null, 2) + '\n'
-  if (format === 'md') {
-    // ⭐ Written as a section is (`project-writer.js::assembleSection`): a blank line after the front
-    // matter, and a final newline. ⛔ Until 2026-10-17 it had neither, so a pull that rewrote an
-    // edited record took both out of the author's file.
-    const body = String(dec.body ?? '').replace(/^(?:[ \t]*\n)+/, '').replace(/\s+$/, '')
-    return `---\n${yaml.dump(record)}---\n${body ? `\n${body}\n` : ''}`
-  }
-  return yaml.dump(record) // yaml / yaml
+  return { record, body: dec.body, bodyDoc: dec.bodyDoc }
 }
 
 // One record of a section, its declared fields in declared order. `sectionName` is the
@@ -387,7 +412,9 @@ function decodeLeaf(raw, field, dec, isBody, key) {
     const sourceDoc = field.localized
       ? unwrapLocalizedContent(raw, dec.sourceLocale, dec.collector, isBody ? dec.freeformRelPath : undefined, null, dec.context, undefined, dec.context ? recordFieldPlace(dec.context, key) : null)
       : raw
-    return sourceDoc ? proseMirrorToMarkdown(sourceDoc) : ''
+    if (!sourceDoc) return ''
+    if (isBody && dec.lifted) dec.bodyDoc = sourceDoc
+    return dec.authored?.(key, sourceDoc) ?? proseMirrorToMarkdown(sourceDoc)
   }
   if (!field?.localized) return raw
   if (Array.isArray(raw)) {

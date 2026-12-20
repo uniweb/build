@@ -12,6 +12,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statS
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import yaml from 'js-yaml'
+import { markdownToProseMirror } from '@uniweb/content-reader'
 import { siteProjectToDocument, siteContentDocumentToProject, writeRecordFile } from '../src/uwx/index.js'
 import { computeHash } from '../src/i18n/hash.js'
 
@@ -123,5 +124,106 @@ describe('a record the pull did not change', () => {
     const document = { $uuid: 'u-1', $schema: '@acme/post', article: { title: 'Hello again', tags: ['a', 'b'] } }
     expect(writeRecordFile({ filePath, document, declaration: DECL, format: 'yaml' })).toBe('updated')
     expect(yaml.load(readFileSync(filePath, 'utf8')).title).toBe('Hello again')
+  })
+})
+
+// ⭐ A RECORD'S FILE IS WRITTEN AS A SECTION'S AND A CONFIG FILE'S ARE: the change, and nothing around it.
+// ⛔ Until 2026-12-20 it was rendered whole from what the backend holds. A list line ending in two spaces,
+// which the stored text keeps and our writer does not, never compared as unchanged, so each pull that took
+// the records rewrote a 400-line article nobody had edited (measured on a site of ours); and one word
+// changed in the app took the author's comments, quotes and line breaks with it.
+describe('a record the pull changed', () => {
+  const fields = {
+    title: { type: 'string', localized: true },
+    date: { type: 'date' },
+    tags: { type: 'string', many: true },
+    excerpt: { type: 'text', localized: true },
+    body: { type: 'json', format: 'richtext', localized: true },
+  }
+  const ARTICLE = { name: '@acme/article', sections: { article: { brief: true, fields } } }
+  const FRONT = [
+    '$uuid: u-1',
+    'title: "Component Content Architecture"',
+    '# The day it went out',
+    'date: 2026-04-29',
+    'tags: [uniweb, architecture]',
+    'excerpt: "Authors get a structured, predictable environment. Engineers stay in standard tools, and neither waits on the other."',
+  ].join('\n')
+  const BODY = [
+    '# Component Content Architecture',
+    '',
+    '**The problem.**',
+    'An author writes',
+    'a page.',
+    '',
+    'The packages:',
+    '- `uniweb`, the command line',
+    '- `@uniweb/build`, the tooling  ',
+    '- `@uniweb/runtime`, the loader',
+    '',
+    'One last word.',
+  ].join('\n')
+  const FILE = `---\n${FRONT}\n---\n\n${BODY}\n`
+
+  // What the backend holds for it: the file, as a push reads it.
+  const stored = (over = {}) => ({
+    $uuid: 'u-1',
+    $schema: '@acme/article',
+    article: {
+      title: { en: 'Component Content Architecture' },
+      date: '2026-04-29',
+      tags: ['uniweb', 'architecture'],
+      excerpt: { en: 'Authors get a structured, predictable environment. Engineers stay in standard tools, and neither waits on the other.' },
+      body: { en: markdownToProseMirror(`\n${BODY}\n`) },
+      ...over,
+    },
+  })
+  const written = (text, document, { format = 'md', declaration = ARTICLE } = {}) => {
+    DIR = mkdtempSync(join(tmpdir(), 'uwx-pull-leaves-'))
+    const filePath = join(DIR, `cca.${format === 'md' ? 'md' : 'yml'}`)
+    writeFileSync(filePath, text)
+    const status = writeRecordFile({ filePath, document, declaration, format })
+    return { status, text: readFileSync(filePath, 'utf8') }
+  }
+
+  it('⭐ one whose body our writer would write otherwise is not changed', () => {
+    expect(written(FILE, stored())).toEqual({ status: 'unchanged', text: FILE })
+  })
+
+  it('⭐ a title changed in the app changes the title', () => {
+    const { status, text } = written(FILE, stored({ title: { en: 'Content Architecture' } }))
+    expect(status).toBe('updated')
+    expect(text).toBe(FILE.replace('title: "Component Content Architecture"', 'title: "Content Architecture"'))
+  })
+
+  it('⭐ a paragraph changed in the app changes the paragraph', () => {
+    const body = markdownToProseMirror(`\n${BODY.replace('One last word.', 'Two last words.')}\n`)
+    const { status, text } = written(FILE, stored({ body: { en: body } }))
+    expect(status).toBe('updated')
+    expect(text).toBe(FILE.replace('One last word.', 'Two last words.'))
+  })
+
+  it('⭐ rich text in a YAML record keeps the author’s text where it says the same', () => {
+    const declaration = { name: '@acme/person', sections: { person: { brief: true, fields: { name: { type: 'string' }, role: { type: 'string' }, bio: { type: 'json', format: 'richtext' } } } } }
+    const bio = 'Writes about\nthe *durable* web.\n\nLives in Ottawa.\n'
+    const file = `# Our first author\n$uuid: u-1\nname: Ada\nrole: Editor  # since 2019\nbio: |\n${bio.split('\n').map((l) => (l ? `  ${l}` : l)).join('\n')}`
+    const document = (role) => ({ $uuid: 'u-1', $schema: '@acme/person', person: { name: 'Ada', role, bio: markdownToProseMirror(bio) } })
+    expect(written(file, document('Editor'), { format: 'yaml', declaration })).toEqual({ status: 'unchanged', text: file })
+    expect(written(file, document('Author'), { format: 'yaml', declaration })).toEqual({ status: 'updated', text: file.replace('role: Editor', 'role: Author') })
+  })
+
+  it('a file with no front matter, or with nothing under it, gets what the backend holds and keeps its text', () => {
+    const bare = written(`${BODY}\n`, stored())
+    expect(bare.status).toBe('updated')
+    expect(bare.text.slice(bare.text.indexOf('\n---\n') + 5)).toBe(`\n${BODY}\n`)
+    const { text } = written(`---\n${FRONT}\n---`, stored())
+    expect(text.startsWith(`---\n${FRONT}\n---\n\n# Component`)).toBe(true)
+  })
+
+  it('a field the app emptied leaves the file, and so does a body it emptied', () => {
+    const { excerpt: _gone, ...rest } = stored().article
+    const { text } = written(FILE, { ...stored(), article: { ...rest, body: { en: { type: 'doc', content: [] } } } })
+    expect(text).not.toMatch(/excerpt/)
+    expect(text).toBe(`---\n${FRONT.split('\n').slice(0, -1).join('\n')}\n---\n`)
   })
 })
