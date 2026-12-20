@@ -26,6 +26,8 @@ import {
   buildLocalizedRecords,
   getRecordLocales,
   translateRecordData,
+  recordBody,
+  recordSourceHashes,
   RECORD_LOCALES_DIR
 } from './records.js'
 import { resolveDefaultLocale } from '@uniweb/core'
@@ -89,6 +91,8 @@ export {
   buildLocalizedRecords,
   getRecordLocales,
   translateRecordData,
+  recordBody,
+  recordSourceHashes,
   RECORD_LOCALES_DIR,
 
   // Locale resolution

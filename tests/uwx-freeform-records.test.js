@@ -14,6 +14,8 @@ import { join } from 'node:path'
 import { buildRecordEntities, buildFolderEntity, recordsToProject, toDataSchemaDeclaration } from '../src/uwx/index.js'
 import { processQueries, writeQueryFiles } from '../src/site/query-processor.js'
 import { buildLocalizedRecords } from '../src/i18n/records.js'
+import { computeSourceHash } from '../src/i18n/freeform-manifest.js'
+import { markdownToProseMirror } from '@uniweb/content-reader'
 
 const BACKEND = 'http://backend.test'
 const SCOPE = '@acme'
@@ -176,5 +178,121 @@ describe('a translation where an earlier pull wrote it, under the full name', ()
     expect(col.refusals).toEqual([])
     const bodies = Object.fromEntries(col.entities.map((e) => [e.id, textOf(e.document.brief.body.es ?? null)]))
     expect(bodies).toEqual({ 'talk/opening': [], 'acme/talk/opening': ['Primer párrafo.', 'Segundo párrafo.'] })
+  })
+})
+
+/**
+ * ⭐ WHATEVER FORM THE BODY RIDES IN. A `markdown` body is its source on the wire, as it is in the
+ * record, where a `richtext` one is a document. ⛔ Until 2026-12-19 a push sent a free-form translation
+ * of a `richtext` body alone: a `markdown` one's stayed home, with nothing said, though a static build
+ * shows it, and a pull wrote what the app had for it into the strings, under the file, which is read first.
+ */
+describe('a record whose body is `markdown`', () => {
+  const NOTE = { name: 'talk', fields: { title: { type: 'string' }, body: { type: 'text', format: 'markdown' } } }
+  beforeEach(() => {
+    w('fdn/schemas/talk.yml', 'name: talk\nfields:\n  title: string\n  body: markdown\n')
+    w('fdn/dist/meta/schema.json', { dataSchemas: { '@/talk': NOTE } })
+  })
+  const declaration = toDataSchemaDeclaration(NOTE, { name: '@acme/talk' })
+  const pullNote = (site, { folder }, recordDocs) =>
+    recordsToProject({
+      folderDoc: folder.document,
+      recordDocs,
+      siteRoot: join(ROOT, site),
+      opts: { resolveDeclaration: () => declaration, backend: BACKEND, scope: SCOPE },
+    })
+
+  it('⭐ a push sends the translation a build shows, and a pull leaves both files as they are', async () => {
+    seed('site')
+    w(`site/${PLACE}`, SPANISH)
+    const first = await push('site')
+    expect(first.col.refusals).toEqual([])
+    expect(first.body).toEqual({ en: '\nThe body.\n', es: SPANISH })
+
+    const site = join(ROOT, 'site')
+    await writeQueryFiles(site, await processQueries(site, QUERIES, undefined, '/'), QUERIES)
+    await buildLocalizedRecords(site, { locales: ['es'], outputDir: join(site, 'dist') })
+    expect(JSON.stringify(JSON.parse(readFileSync(join(site, 'dist/es/data/talks/opening.json'), 'utf8')))).toContain(JSON.stringify(SPANISH))
+
+    const record = readFileSync(join(site, 'records/talk/opening.md'), 'utf8')
+    pullNote('site', first, first.col.entities.map((e) => e.document))
+    expect(readFileSync(join(ROOT, 'site', PLACE), 'utf8')).toBe(SPANISH)
+    expect(readFileSync(join(site, 'records/talk/opening.md'), 'utf8')).toBe(record)
+    expect(has('site/locales/records/es.json')).toBe(false)
+  })
+
+  it('an edit in the app comes back into that file, with the source it was made from', async () => {
+    seed('site')
+    w(`site/${PLACE}`, SPANISH)
+    const first = await push('site')
+    const edited = structuredClone(first.col.entities[0].document)
+    edited.brief.body.es = 'Editado en la app.\n'
+    pullNote('site', first, [edited])
+    expect(readFileSync(join(ROOT, 'site', PLACE), 'utf8')).toBe('Editado en la app.\n')
+    expect(has('site/locales/records/es.json')).toBe(false)
+    const { hash } = JSON.parse(readFileSync(join(ROOT, 'site/locales/freeform/es/.manifest.json'), 'utf8'))['records/talk/opening.md']
+    expect(hash).toBe(computeSourceHash(markdownToProseMirror('The body.')))
+    expect((await push('site')).body.es).toBe('Editado en la app.\n')
+  })
+
+  it('CONTROL — with no such file, a pull keeps the translation with the strings, and a push sends it', async () => {
+    seed('site')
+    const first = await push('site')
+    const translated = structuredClone(first.col.entities[0].document)
+    translated.brief.body.es = 'El cuerpo.\n'
+    pullNote('site', first, [translated])
+    expect(has(`site/${PLACE}`)).toBe(false)
+    expect(Object.values(JSON.parse(readFileSync(join(ROOT, 'site/locales/records/es.json'), 'utf8')))).toEqual(['El cuerpo.\n'])
+    expect((await push('site')).body.es).toBe('El cuerpo.\n')
+  })
+})
+
+describe('a record kept as YAML, its body in a field', () => {
+  it('its translation goes up, and comes back to its file (until 2026-12-19 a pull had no place for it)', async () => {
+    seed('site', { records: null })
+    w('site/records/talk/opening.yml', '$uuid: U1\ntitle: Opening\nbody: The body.\n')
+    w(`site/${PLACE}`, SPANISH)
+    const first = await push('site')
+    expect(textOf(first.body.es)).toEqual(['Primer párrafo.', 'Segundo párrafo.'])
+    const edited = structuredClone(first.col.entities[0].document)
+    edited.brief.body.es = markdownToProseMirror('Uno.\n\nDos.\n\nTres.')
+    recordsToProject({
+      folderDoc: first.folder.document,
+      recordDocs: [edited],
+      siteRoot: join(ROOT, 'site'),
+      opts: { resolveDeclaration, backend: BACKEND, scope: SCOPE },
+    })
+    expect(readFileSync(join(ROOT, 'site', PLACE), 'utf8')).toBe('Uno.\n\nDos.\n\nTres.\n')
+    expect(has('site/locales/records/es.json')).toBe(false)
+  })
+})
+
+/**
+ * ⭐ THE FILE IS A BODY, ON EVERY LANE. ⛔ Until 2026-12-19 a static build merged its frontmatter into the
+ * record, and a push sent the body without it: a title written there showed on one host and not the other.
+ */
+describe('a free-form translation with frontmatter', () => {
+  it('is read as its body alone, by a build and a push, which say where the rest goes, once', async () => {
+    seed('site')
+    w('site/queries.yml', 'talks:\n  schema: "@/talk"\nrecent:\n  schema: "@/talk"\n')
+    w(`site/${PLACE}`, '---\ntitle: Apertura\n---\n\nEl cuerpo.\n')
+    const said = []
+    console.warn = (m) => said.push(String(m))
+    const { body, col } = await push('site')
+    expect(textOf(body.es)).toEqual(['El cuerpo.'])
+    expect(col.entities[0].document.brief.title).toEqual({ en: 'Opening' })
+
+    const site = join(ROOT, 'site')
+    const queries = { ...QUERIES, recent: { schema: '@/talk' } }
+    await writeQueryFiles(site, await processQueries(site, queries, undefined, '/'), queries)
+    await buildLocalizedRecords(site, { locales: ['es'], outputDir: join(site, 'dist') })
+    const built = JSON.parse(readFileSync(join(site, 'dist/es/data/talks/opening.json'), 'utf8'))
+    expect(textOf(built)).toEqual(['El cuerpo.'])
+    expect(JSON.stringify(built)).not.toContain('Apertura')
+
+    const notes = said.filter((m) => /frontmatter/.test(m))
+    expect(notes).toHaveLength(1)
+    expect(notes[0]).toMatch(/records\/talk\/opening\.md: its frontmatter \(title\) is not read/)
+    expect(notes[0]).toMatch(/locales\/records\/es\.json/)
   })
 })

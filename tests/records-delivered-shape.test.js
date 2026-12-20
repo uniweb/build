@@ -426,19 +426,34 @@ describe('a delivered record is translated where it holds its body', () => {
     expect(textOf(record.details.content)).toEqual(['Un encabezado', 'El cuerpo.'])
   })
 
-  it('a free-form translation lands in the record as stored — body in its field, frontmatter by section', async () => {
+  it('a free-form translation lands where the record holds its body', async () => {
     await setup()
-    w('site/locales/freeform/es/records/post/hello.md', '---\ncard:\n  title: Hola (libre)\ndetails:\n  author: Ada\n---\n\nCuerpo libre.\n')
+    w('site/locales/freeform/es/records/post/hello.md', 'Cuerpo libre.\n')
     const record = read('public/data/posts/hello.json')
     const out = await translateRecordData(record, 'posts', SITE, {
       locale: 'es',
       localesDir: join(SITE, 'locales'),
       freeformEnabled: true,
     })
-    expect(out.card.title).toBe('Hola (libre)')
-    expect(out.details.author).toBe('Ada')
+    expect(out.card.title).toBe('Hello')
     expect(textOf(out.details.content)).toEqual(['Cuerpo libre.'])
-    expect(out).not.toHaveProperty('title')
     expect(out).not.toHaveProperty('content')
+  })
+
+  it('a list, which holds briefs, gets no body from one, in a build and under `uniweb dev` (2026-12-19)', async () => {
+    await setup()
+    w('site/locales/freeform/es/records/post/hello.md', 'Cuerpo libre.\n')
+    const source = read('public/data/posts.json')
+    await buildLocalizedRecords(SITE, { locales: ['es'], outputDir: join(SITE, 'dist') })
+    const dev = await translateRecordData(source, 'posts', SITE, {
+      locale: 'es',
+      localesDir: join(SITE, 'locales'),
+      freeformEnabled: true,
+    })
+    for (const [item] of [read('dist/es/data/posts.json'), dev]) {
+      expect(Object.keys(item).sort()).toEqual(Object.keys(source[0]).sort())
+      // its excerpt, which the build derives, is the translated body's
+      expect(item.excerpt).toBe('Cuerpo libre.')
+    }
   })
 })

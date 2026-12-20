@@ -20,6 +20,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync
 import { join, dirname } from 'node:path'
 import yaml from 'js-yaml'
 import { YAML_OPTIONS } from '../utils/yaml-schema.js'
+import { markdownToProseMirror } from '@uniweb/content-reader'
 import { proseMirrorToMarkdown, serializeInlineContent } from '@uniweb/content-writer'
 import { computeHash } from '../i18n/hash.js'
 import { blockElements, elementText, dataBlocks, imageNodes, imageMarkup, TRANSLATED_IMAGE_ATTRS } from '../i18n/extract.js'
@@ -28,7 +29,7 @@ import { resolveDocForLocale, translatedInline, translatedImage, linkLabels, toP
 import { ASSET_SLOTS } from '@uniweb/semantic-parser'
 import { computeSourceHash, manifestText } from '../i18n/freeform-manifest.js'
 import { sameMarkdownDocument, canonicalJson } from './same-content.js'
-import { parseFrontmatter } from '../utils/frontmatter.js'
+import { freeformBody } from '../i18n/freeform.js'
 import { KEPT_FILE, RESERVED_LOCALE_FILES, FREEFORM_MANIFEST } from '../i18n/locales.js'
 import { isSmallEdit, wordOverlap } from '../i18n/word-overlap.js'
 
@@ -766,7 +767,8 @@ function saysAsIs(read) {
 // Whether a free-form file says `target`, read as a push reads it — its body, as stored.
 function sameStoredFreeform(text, filePath, target) {
   try {
-    return sameMarkdownDocument(parseFrontmatter(text, filePath).body, target)
+    const body = freeformBody(text, filePath)
+    return typeof target === 'string' ? body === target : sameMarkdownDocument(body, target)
   } catch {
     return false
   }
@@ -997,7 +999,8 @@ export function writeFreeformTranslations(siteRoot, freeformPending) {
     let manifestChanged = false
     for (const { relpath, target, source } of entries) {
       const filePath = join(localeDir, relpath)
-      const md = proseMirrorToMarkdown(target)
+      // A `markdown` body's translation is its source (`backfill.js::outsideFreeform`).
+      const md = typeof target === 'string' ? target : proseMirrorToMarkdown(target)
       const text = md.endsWith('\n') ? md : md + '\n'
       let current = null
       try {
@@ -1014,7 +1017,7 @@ export function writeFreeformTranslations(siteRoot, freeformPending) {
       writeFileSync(filePath, text)
       report.written.push(filePath)
       // Staleness hash of the SOURCE this translation comes with; re-stamp `recorded` only when it changes.
-      const hash = computeSourceHash(source)
+      const hash = computeSourceHash(typeof source === 'string' ? markdownToProseMirror(source) : source)
       const existing = manifest[relpath]
       if (!existing || existing.hash !== hash) {
         manifest[relpath] = { hash, recorded: new Date().toISOString().slice(0, 10) }

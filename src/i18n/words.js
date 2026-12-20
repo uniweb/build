@@ -219,7 +219,9 @@ export function withWords(text, key, words) {
 
   // A new block: as late in the section's own content as reads right, else at its start.
   const block = [`\`\`\`yaml:${key}`, ...words.map(yamlLine), '```']
-  const bodyStart = text.trimStart().startsWith('---') ? lines.indexOf('---', lines.indexOf('---') + 1) + 1 : 0
+  const read = text.replace(/\r\n/g, '\n')
+  const front = read.slice(0, read.length - parseFrontmatter(read).body.length)
+  const bodyStart = front ? front.replace(/\n$/, '').split('\n').length : 0
   const ends = text.endsWith('\n') || text.endsWith('\r\n')
   const tail = ends ? lines.slice(0, -1) : lines
   const insert = (at) => {

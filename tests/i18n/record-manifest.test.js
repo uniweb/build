@@ -151,8 +151,9 @@ describe('a translation failure is reported, not only logged', () => {
 describe('free-form and hash-based record translation agree on the record, in dev and in a build', () => {
   const freeformSite = async () => {
     site()
-    w('public/data/recent.json', [{ slug: 'hello', title: 'Hello there' }, { slug: 'world', title: 'World news' }])
-    w('locales/freeform/es/records/article/hello.md', '---\ntitle: Hola (libre)\n---\n\nCuerpo libre.\n')
+    const content = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'The body.' }] }] }
+    w('public/data/recent.json', [{ slug: 'hello', title: 'Hello there', content }, { slug: 'world', title: 'World news' }])
+    w('locales/freeform/es/records/article/hello.md', 'Cuerpo libre.\n')
     const manifest = await extractRecordContent(ROOT, { compiled: compiledFiles(ROOT) })
     const hashOf = (source) => Object.entries(manifest.units).find(([, u]) => u.source === source)[0]
     // An override keyed by the RECORD (`article/world`), which the default must not win over
@@ -166,7 +167,6 @@ describe('free-form and hash-based record translation agree on the record, in de
     const out = await translateRecordData(items, 'recent', ROOT, {
       locale: 'es', localesDir: join(ROOT, 'locales'), translations, freeformEnabled: true,
     })
-    expect(out[0].title).toBe('Hola (libre)')
     expect(textOf(out[0].content)).toBe('Cuerpo libre.')
     expect(out[1].title).toBe('Noticias del mundo')
   })
@@ -177,7 +177,7 @@ describe('free-form and hash-based record translation agree on the record, in de
     const out = await translateRecordData(items, 'recent', ROOT, { locale: 'es', translations, freeformEnabled: false })
     expect(out[1].title).toBe('Noticias del mundo')
     // CONTROL — without free-form, the free-form file is not read
-    expect(out[0].title).toBe('Hello there')
+    expect(textOf(out[0].content)).toBe('The body.')
   })
 
   it('buildLocalizedRecords reads the same free-form record', async () => {
@@ -185,7 +185,7 @@ describe('free-form and hash-based record translation agree on the record, in de
     w('locales/records/es.json', translations)
     const outputs = await buildLocalizedRecords(ROOT, { locales: ['es'] })
     const translated = JSON.parse(readFileSync(outputs.es.recent, 'utf8'))
-    expect(translated[0].title).toBe('Hola (libre)')
+    expect(textOf(translated[0].content)).toBe('Cuerpo libre.')
     expect(translated[1].title).toBe('Noticias del mundo')
   })
 })

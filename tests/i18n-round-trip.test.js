@@ -161,6 +161,33 @@ describe('i18n through sync — every language renders the same after a round tr
     await expectRoundTrip(src, (r) => expect(r.es.pages['/'].sections.hero).toContain('Un texto libre.'))
   })
 
+  // ⛔ The first two dividers were taken for frontmatter's fences, so a build and a push both lost the
+  // first card, with nothing said: three French pages of a site were published without one (2026-12-19).
+  it('a free-form translation that opens with a divider keeps its first card', async () => {
+    const src = site({
+      files: {
+        'pages/about/2-links.md': '---\ntype: Cards\n---\n\n---\n\n# One\n\nThe first card.\n\n---\n\n# Two\n\nThe second card.\n',
+        'locales/freeform/es/pages/about/links.md': '---\n\n# Uno\n\nLa primera ficha.\n\n---\n\n# Dos\n\nLa segunda ficha, con más texto.\n\nY otro párrafo.\n',
+      },
+    })
+    await expectRoundTrip(src, (r) =>
+      expect(r.es.pages['/about'].sections.links).toBe('Uno | La primera ficha. | Dos | La segunda ficha, con más texto. | Y otro párrafo.')
+    )
+  })
+
+  it('even a first card that would read as a setting, or as no YAML at all', async () => {
+    for (const first of ['Nota: solo con cita.', 'Nota: un plan: todo incluido.', '![](lu-house)']) {
+      const src = site({ files: { 'locales/freeform/es/pages/about/intro.md': `---\n\n${first}\n\n---\n\n# Dos\n\nOtro.\n\nY otro.\n` } })
+      const said = first.startsWith('!') ? 'Dos' : first
+      await expectRoundTrip(src, (r) => expect(r.es.pages['/about'].sections.intro).toMatch(new RegExp(`^${said.replace(/[.]/g, '\\.')}`)))
+    }
+  })
+
+  it('a section with no settings that opens with a divider keeps its first card', async () => {
+    const src = site({ files: { 'pages/about/2-cards.md': '---\n\n# One\n\nThe first card.\n\n---\n\n# Two\n\nThe second card.\n' } })
+    await expectRoundTrip(src, (r) => expect(r.en.pages['/about'].sections.cards).toBe('One | The first card. | Two | The second card.'))
+  })
+
   it('T4 — a context-specific override, keyed by the section’s stable id', async () => {
     const src = site({
       files: { 'pages/home/2-more.md': '---\ntype: Section\n---\n\nLearn more.\n', 'pages/about/2-more.md': '---\ntype: Section\n---\n\nLearn more.\n' },

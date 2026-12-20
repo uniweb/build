@@ -23,14 +23,16 @@ import { markdownToProseMirror } from '@uniweb/content-reader'
 import { proseMirrorToMarkdown } from '@uniweb/content-writer'
 import { computeHash } from './hash.js'
 import { loadFreeformRecord } from './freeform.js'
+import { computeSourceHash } from './freeform-manifest.js'
 import { resolveQueriesConfig, resolveRecordSchemas, foundationSchemaJson, siteQueries } from '../site/queries-config.js'
 import { dataKeyTypes, keyOfDefaultRef } from '../uwx/data-key-types.js'
+import { readEntityFile } from '../uwx/entity-source.js'
 import { toDataSchemaDeclaration, isProseMirrorField } from '../uwx/data-schema.js'
 import { eachModelField, eachSectionField, isRecordSystemField, isPlainObject } from './model-fields.js'
-import { toDeliveredRecord, contentBodyField, misplacedFields, mergedFromStored, storedFromMerged } from '@uniweb/schemas/conform'
+import { contentBodyField, mergedFromStored, storedFromMerged } from '@uniweb/schemas/conform'
 import { resolveDocForLocale } from './merge.js'
 import { extractUnitsFromDoc } from './extract.js'
-import { flatFormRefusal, extractExcerpt, processQueries, queryPayloads } from '../site/query-processor.js'
+import { extractExcerpt, processQueries, queryPayloads } from '../site/query-processor.js'
 import { poolDirsForSchema, schemaForPoolDirs, readEntityPool, groupPoolBySchema } from '../site/entity-pool.js'
 import { readRecordsConfig, resolveFolder } from '../site/records-config.js'
 import { labelIn } from '../site/entry-label.js'
@@ -418,7 +420,7 @@ async function poolDirsByQuery(siteRoot) {
  *
  * - `poolDirs` — its pool directory (`poolDirsByQuery`), which a record's translations are keyed by;
  * - `schemas` — the data schema its records are DELIVERED in (`resolveRecordSchemas`, null for
- *   none), which says where a free-form body and frontmatter go, and where the body is;
+ *   none), which says where the body is, and so where a free-form one goes;
  * - `models` — the model its records are pushed as (`modelOf`), which says which of their fields
  *   are translated; `targets` — the model each reference names, by its ref, transitively;
  * - `excerpts` — its excerpt settings, which derive an excerpt (`EXCERPT`);
@@ -898,11 +900,11 @@ export async function buildLocalizedRecords(siteRoot, options = {}) {
  *
  * The hash-based translations apply first — every field and every ProseMirror document
  * the record's model says is translated (`translateItemSync`) — and a free-form translation
- * then replaces what it states (`applyFreeform`): its frontmatter, its body, or both. A
- * derived excerpt is then derived from the translated body (`EXCERPT`).
+ * then replaces its body (`applyFreeform`). A derived excerpt is then derived from the translated
+ * body (`EXCERPT`).
  *
  * @param {Object} [options.dataSchema] - the data schema the record is delivered in
- *   (`recordQueries`), which says where a free-form body and frontmatter go
+ *   (`recordQueries`), which says where a free-form body goes
  * @param {Object} [options.model] - the model the record is pushed as, and `targets`, the models
  *   its references name (`recordQueries`) — which fields are translated
  * @param {Object} [options.excerpt] - the query's excerpt settings (`EXCERPT`)
@@ -927,44 +929,92 @@ async function applyFreeformFile(translated, item, recordDir, locale, localesDir
   // (`recordHandle`), never a brief's `slug` field.
   const schemaRef = schemaForPoolDirs(recordDir.split('/'))
   const freeform = await loadFreeformRecord({ slug: item.$name ?? item.slug }, schemaRef, locale, localesDir)
-  return freeform ? applyFreeform(translated, freeform, dataSchema, schemaRef) : translated
+  return freeform ? applyFreeform(translated, freeform, dataSchema) : translated
 }
 
 /**
  * A free-form translation over a record, in the shape the record is DELIVERED in (see
- * `site/query-processor.js::deliverRecord`): its frontmatter read the way the record's
- * file is — by section, the brief lifted to the top — and merged section by section; its
- * body put in the schema's content body field — the markdown source for a markup `text`
- * field — or at `content` for a record with no schema or no such field. ⛔ Until
- * 2026-09-24 both went to the top of the record, where a delivered `@std/article` holds
- * neither its body nor anything of `article_body`.
+ * `site/query-processor.js::deliverRecord`): it replaces the body where the record holds one, in the
+ * schema's content body field, as the markdown source for a `markdown` field, or at `content` for a
+ * record with no schema or no such field. ⛔ Until 2026-09-24 it went to the top of the record, where a
+ * delivered `@std/article` holds no body.
  *
- * ⛔ Frontmatter written in the retired flat form is refused, as the record's own file is.
+ * ⭐ A list's item holds its record's brief, and so no body: until 2026-12-19 it was given one here,
+ * so each language's list carried whole articles the source's leaves out.
  */
-function applyFreeform(record, freeform, dataSchema, schemaRef) {
-  const out = { ...record }
-  if (freeform.frontmatter) {
-    let fm = freeform.frontmatter
-    if (dataSchema) {
-      const misplaced = misplacedFields(dataSchema, fm)
-      if (misplaced.length) {
-        throw new Error(flatFormRefusal(freeform.relativePath ?? freeform.filePath, schemaRef, dataSchema, misplaced))
-      }
-      fm = toDeliveredRecord(dataSchema, fm)
-    }
-    const sections = new Set(Object.keys(dataSchema?.sections || {}))
-    for (const [key, value] of Object.entries(fm)) {
-      out[key] = sections.has(key) && isPlainObject(out[key]) && isPlainObject(value) ? { ...out[key], ...value } : value
-    }
+function applyFreeform(record, freeform, dataSchema) {
+  const target = dataSchema ? contentBodyField(dataSchema) : null
+  const key = target?.key ?? 'content'
+  const holder = target?.section ? record[target.section] : record
+  if (!freeform.content || !isPlainObject(holder) || holder[key] == null) return record
+  const body = { [key]: target?.field.type === 'text' ? freeform.markdown : freeform.content }
+  return target?.section ? { ...record, [target.section]: { ...holder, ...body } } : { ...record, ...body }
+}
+
+/**
+ * A record's body as its file says it: what a free-form translation of it replaces, for the command
+ * that starts one (`uniweb i18n init-freeform es records/article hello`).
+ *
+ * ⭐ From the record's own file, so the copy is the author's markdown, a draft's is found, and so is a
+ * record no query covers. ⛔ Until 2026-12-19 the command looked in a query's compiled list, which has
+ * held briefs since 2026-09-27, and found no record at all.
+ *
+ * @param {string} siteRoot
+ * @param {string} recordDir - its directory under `records/` (`article`, `std/person`)
+ * @param {string} name - its name: its file's, without the extension
+ * @returns {Promise<{ markdown: string, content: Object }|{ markdown: null, content: null }|null>} the
+ *   body, as markdown and as a document; neither for a record that has none; null for no such record
+ */
+export async function recordBody(siteRoot, recordDir, name) {
+  return bodyIn((await readEntityPool(siteRoot)).entities, siteRoot, recordDir, name)
+}
+
+/**
+ * The hash of what each record's free-form translation translates, by the translation's path: what
+ * `status --freeform` and `update-hash` judge it by, as `freeformSourceIndex` gives a section's. A
+ * path whose record is gone or holds no body has none, so nothing calls that one up to date, stale or
+ * orphaned. ⛔ Until 2026-12-19 no record's had one: `update-hash` refused it, and `status` never said
+ * that its source had changed.
+ *
+ * @param {string} siteRoot
+ * @param {string[]} paths - `records/<dir>/<name>.md`; any other is passed over
+ * @returns {Promise<Object<string, string>>}
+ */
+export async function recordSourceHashes(siteRoot, paths) {
+  const places = (paths || []).map((path) => /^records\/(.+)\/([^/]+)\.md$/.exec(path)).filter(Boolean)
+  if (!places.length) return {}
+  const { entities } = await readEntityPool(siteRoot)
+  const hashes = {}
+  for (const [path, recordDir, name] of places) {
+    const content = (await bodyIn(entities, siteRoot, recordDir, name))?.content
+    if (content) hashes[path] = computeSourceHash(content)
   }
-  if (freeform.content) {
-    const target = dataSchema ? contentBodyField(dataSchema) : null
-    const value = target?.field?.type === 'text' ? freeform.markdown : freeform.content
-    if (!target) out.content = freeform.content
-    else if (!target.section) out[target.key] = value
-    else out[target.section] = { ...(isPlainObject(out[target.section]) ? out[target.section] : {}), [target.key]: value }
+  return hashes
+}
+
+/** One record's body, given the site's records as `readEntityPool` lists them. */
+async function bodyIn(entities, siteRoot, recordDir, name) {
+  const pooled = entities.find((e) => e.dirs.join('/') === recordDir && e.slug === name)
+  if (!pooled) return null
+  const record = (await readEntityFile(pooled.absPath)).find((r) => r.slug === name)
+  let body = record?.body
+  if (!body?.trim()) {
+    // A YAML or JSON record's is in the field its schema has for one, and a markdown file may set that too.
+    const schema = await schemaOfDirectory(siteRoot, recordDir)
+    const at = schema ? contentBodyField(schema) : null
+    body = at ? (at.fileSection ? record?.data?.[at.fileSection] : record?.data)?.[at.key] : null
   }
-  return out
+  if (typeof body !== 'string' || !body.trim()) return { markdown: null, content: null }
+  const markdown = body.replace(/^(?:[ \t]*\n)+/, '')
+  return { markdown, content: parseMarkdown(markdown) }
+}
+
+/** The data schema of the records in a directory, by its name or by the data key it is named for. */
+async function schemaOfDirectory(siteRoot, recordDir) {
+  const siteYml = await readSiteYml(siteRoot)
+  const resolved = async (ref) => (ref && (await resolveRecordSchemas(siteRoot, [ref], { siteYml })).schemas[ref]) || null
+  const ref = schemaForPoolDirs(recordDir.split('/'))
+  return (await resolved(ref)) ?? (await resolved(dataKeyTypes(foundationSchemaJson(siteRoot, siteYml)).get(keyOfDefaultRef(ref))))
 }
 
 /**

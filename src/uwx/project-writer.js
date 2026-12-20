@@ -150,7 +150,8 @@ function assembleSection(frontmatter, body) {
   const fm = serializeFrontmatter(frontmatter)
   if (fm && body) return `${fm}\n\n${body}\n`
   if (fm) return `${fm}\n`
-  if (body) return `${body}\n`
+  // A `---` at the top of a file opens its frontmatter: over a divider, an empty block says it is one.
+  if (body) return /^---[ \t]*\n/.test(body) ? `---\n---\n\n${body}\n` : `${body}\n`
   return ''
 }
 

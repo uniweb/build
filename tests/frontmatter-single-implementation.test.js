@@ -68,6 +68,61 @@ describe('the success path', () => {
   })
 })
 
+describe('a `---` at the top is frontmatter’s only where it fences a mapping (2026-12-19)', () => {
+  const whole = (text) => expect(parseFrontmatter(text, 'a.md')).toEqual({ frontmatter: {}, body: text, yaml: '' })
+
+  it('⭐ a divider first: every card is in the body', () => {
+    whole('---\n\n# One\n\nWords.\n\n---\n\n# Two\n')
+    whole('---\n\n- one\n- two\n\n---\n\n# Two\n')
+    // A heading is a comment to YAML, which makes this block an empty one.
+    whole('---\n\n# One\n\n---\n\n# Two\n')
+  })
+
+  it('a divider with a type, or of more dashes, opens nothing', () => {
+    whole('---{type=dots}\n\n# One\n\n---\n\n# Two\n\n---\n\n# Three\n')
+    whole('-----\ntype: Hero\n---\n\n# One\n\n---\n\n# Two\n')
+  })
+
+  it('a divider below the frontmatter is the body’s', () => {
+    expect(parseFrontmatter('---\ntype: Cards\n---\n\n---\n\n# One\n', 'a.md')).toMatchObject({
+      frontmatter: { type: 'Cards' },
+      body: '\n---\n\n# One\n',
+    })
+  })
+
+  it('an empty block is frontmatter, with nothing in it, and so is one commented out', () => {
+    expect(parseFrontmatter('---\n---\n\n---\n\n# One\n', 'a.md')).toMatchObject({ frontmatter: {}, body: '\n---\n\n# One\n' })
+    expect(parseFrontmatter('---\n# type: Hero\n---\nBody\n', 'a.md')).toMatchObject({ frontmatter: {}, body: 'Body\n' })
+  })
+
+  it('a mapping under a blank line is still frontmatter', () => {
+    expect(parseFrontmatter('---\n\ntype: Hero\n---\nBody\n', 'a.md')).toMatchObject({ frontmatter: { type: 'Hero' }, body: 'Body\n' })
+  })
+
+  it('a card that does not read as YAML stops, with how to say it is one', () => {
+    expect(() => parseFrontmatter('---\n\nNote: one plan: all of it.\n\n---\n\n# Two\n', 'a.md')).toThrow(/put an empty block above it/)
+    // CONTROL — a block with no blank line above it is frontmatter that went wrong, and only that
+    expect(() => parseFrontmatter(BAD, 'a.md')).toThrow(/^(?![\s\S]*empty block)/)
+  })
+})
+
+describe('a fence is a line that holds `---` alone (2026-12-19)', () => {
+  it('⭐ the closing one may end the file: a section that is only its settings', () => {
+    expect(parseFrontmatter('---\ntype: Hero\n---', 'a.md')).toEqual({ frontmatter: { type: 'Hero' }, body: '', yaml: 'type: Hero\n' })
+  })
+
+  it('a space after it changes nothing', () => {
+    expect(parseFrontmatter('--- \ntype: Hero\n---\t\nBody\n', 'a.md')).toMatchObject({ frontmatter: { type: 'Hero' }, body: 'Body\n' })
+  })
+
+  it('a value ending in dashes closes nothing', () => {
+    expect(parseFrontmatter('---\ntitle: To be continued ---\ntype: Hero\n---\nBody\n', 'a.md').frontmatter).toEqual({
+      title: 'To be continued ---',
+      type: 'Hero',
+    })
+  })
+})
+
 describe('the failure path', () => {
   it('⛔ throws rather than returning a silently empty mapping', () => {
     expect(() => parseFrontmatter(BAD, 'posts/a.md')).toThrow(/not valid YAML/)

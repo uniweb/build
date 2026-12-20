@@ -148,6 +148,15 @@ describe('withWords — the defaults written in as the section’s own block', (
     ])
   })
 
+  it('at the top of a section with no settings that opens with a divider, or with nothing but settings (2026-12-19)', () => {
+    const cards = '---\n\n# One\n\nWords.\n\n---\n\n# Two\n'
+    const { text } = withWords(cards, 'labels', WORDS)
+    expect(text.endsWith(cards)).toBe(true)
+    expect(text.startsWith('```yaml:labels\n')).toBe(true)
+    // It ends at its closing `---`, with no newline after it.
+    expect(withWords('---\ntype: Catalog\n---', 'labels', WORDS).text).toMatch(/^---\ntype: Catalog\n---\n\n```yaml:labels\n[\s\S]*```\n$/)
+  })
+
   it('never inside a block of code, and keeps the file’s line endings', () => {
     const text = '# Setup\r\n\r\n```sh\r\n# not a heading\r\nnpm i\r\n```\r\n'
     const result = withWords(text, 'labels', WORDS)

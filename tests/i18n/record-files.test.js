@@ -92,11 +92,9 @@ describe('a query\'s per-record files', () => {
 
   it('a free-form record translation reaches the record file too', async () => {
     await compiledSite()
-    w('locales/freeform/es/records/article/hello.md', '---\ntitle: Hola (libre)\n---\n\nCuerpo libre.\n')
+    w('locales/freeform/es/records/article/hello.md', 'Cuerpo libre.\n')
     await buildLocalizedRecords(ROOT, { locales: ['es'] })
-    const record = read('dist/es/data/recent/hello.json')
-    expect(record.title).toBe('Hola (libre)')
-    expect(textOf(record.content)).toEqual(['Cuerpo libre.'])
+    expect(textOf(read('dist/es/data/recent/hello.json').content)).toEqual(['Cuerpo libre.'])
   })
 
   it('a record file removed from the source is not left translated in the locale', async () => {

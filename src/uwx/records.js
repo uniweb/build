@@ -691,8 +691,9 @@ function missingIn(def, record, path, missing) {
 // Post-pass: override a collection record's localized CONTENT body with a per-locale
 // FREE-FORM body when `locales/freeform/{locale}/records/<its directory>/<slug>.md` exists
 // — the override wins over the structural map, exactly like site-content sections
-// (site.js localizeContentTree). Only a `format: richtext` localized field can
-// take it (it is a PM doc on the wire; a markup `text` body stays a raw string).
+// (site.js localizeContentTree). A `richtext` body takes it as a document, and a `markdown` one
+// as its source, the form each rides in. ⛔ Until 2026-12-19 a `markdown` body's was never sent,
+// with nothing said, though a static build shows it.
 // Mutates the entity documents in place. Async — the free-form read hits the disk.
 //
 // ⭐ `schema` is the ref the records' DIRECTORY names, as a build looks a translation up
@@ -712,12 +713,12 @@ async function applyFreeformRecordOverrides({
 }) {
   const misplaced = []
   // The body target for a free-form override is the schema's CONTENT body field, wherever
-  // a single section declares it — only a localized prosemirror one can take a per-locale
-  // doc. ⛔ It looked in the brief alone until 2026-09-24, so `@std/article`'s
-  // `article_body.content` never took its translation.
+  // a single section declares it. ⛔ It looked in the brief alone until 2026-09-24, so
+  // `@std/article`'s `article_body.content` never took its translation.
   const { target } = contentBodyTarget(declaration)
-  if (!target || !isProseMirrorField(target.field) || !target.field.localized) return misplaced
+  if (!target || !target.field.localized) return misplaced
   const { section: sectionName, key: contentKey } = target
+  const asDocument = isProseMirrorField(target.field)
 
   for (const entity of entities) {
     const data = entity.document?.[sectionName]
@@ -727,13 +728,12 @@ async function applyFreeformRecordOverrides({
     // still a bare doc because no structural translation was present).
     const sourceDoc = isLocalizedContent(localized) ? localized[sourceLocale] : localized
     for (const locale of targetLocales) {
-      // loadFreeformRecord returns { content, frontmatter, … } — doc is `.content`.
       const found = await loadFreeformRecord({ slug: entity.slug }, schema, locale, localesBase)
       if (!found && schema !== declaration.name && !fullNameHeld) {
         const rel = buildFreeformRecordPath(declaration.name, entity.slug)
         if (rel && existsSync(join(localesBase, 'freeform', locale, rel))) misplaced.push(`${locale}/${rel}`)
       }
-      const body = found?.content
+      const body = asDocument ? found?.content : found?.markdown
       if (!body) continue
       if (!isLocalizedContent(localized)) localized = { [sourceLocale]: sourceDoc }
       localized[locale] = body // free-form full body overrides the structural map
@@ -1356,8 +1356,8 @@ export async function buildRecordEntities(siteRoot, opts = {}) {
       kept,
       owned: ownsType(declaration.name, scope),
     })
-    // Free-form per-locale body overrides (a full localized doc beats the structural
-    // map) — only meaningful for a multi-locale site with a prosemirror content field.
+    // Free-form per-locale body overrides (a whole body beats the structural map) — only
+    // meaningful for a multi-locale site.
     if (targetLocales.length > 0) {
       const misplaced = await applyFreeformRecordOverrides({
         entities: mappedOut.entities,

@@ -177,6 +177,20 @@ describe('backfillUuid — markdown frontmatter', () => {
     expect(backfillUuid(f, 'same').status).toBe('unchanged')
     expect(readFileSync(f, 'utf8')).toBe(before)
   })
+
+  it('edits in place a file that ends at its closing `---`, with no newline after it (2026-12-19)', () => {
+    const f = join(dir, 'a.md')
+    writeFileSync(f, '---\n# about this record\ntitle: A\n---')
+    expect(backfillUuid(f, 'U1')).toEqual({ status: 'updated' })
+    expect(readFileSync(f, 'utf8')).toBe('---\n# about this record\n$uuid: U1\ntitle: A\n---')
+  })
+
+  it('a file that opens with a divider has no frontmatter: it gains one above it', () => {
+    const f = join(dir, 'a.md')
+    writeFileSync(f, '---\n\n# One\n\nWords.\n\n---\n\n# Two\n')
+    expect(backfillUuid(f, 'U1')).toEqual({ status: 'updated' })
+    expect(readFileSync(f, 'utf8')).toBe('---\n$uuid: U1\n---\n---\n\n# One\n\nWords.\n\n---\n\n# Two\n')
+  })
 })
 
 describe('backfillUuid — deferred formats', () => {

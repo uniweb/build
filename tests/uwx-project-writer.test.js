@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, exist
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import yaml from 'js-yaml'
+import { parseFrontmatter } from '../src/utils/frontmatter.js'
 import {
   writeIfChanged,
   resolveSectionFile,
@@ -114,6 +115,20 @@ describe('writeSectionFile', () => {
     writeSectionFile({ filePath: f, params: { align: 'center' } })
     const { body } = splitFile(readFileSync(f, 'utf8'))
     expect(body.trim()).toBe('Keep me')
+  })
+
+  it('a section with no settings whose body opens with a divider: an empty block above it says so (2026-12-19)', () => {
+    const f = join(dir, 'cards.md')
+    const words = (text) => ({ type: 'paragraph', content: [{ type: 'text', text }] })
+    const cards = { type: 'doc', content: [{ type: 'divider', attrs: {} }, words('Note: one plan: all of it.'), { type: 'divider', attrs: {} }, words('Two')] }
+    expect(writeSectionFile({ filePath: f, content: cards, params: {} })).toBe('updated')
+    expect(readFileSync(f, 'utf8')).toBe('---\n---\n\n---\n\nNote: one plan: all of it.\n\n---\n\nTwo\n')
+    expect(parseFrontmatter(readFileSync(f, 'utf8'))).toMatchObject({ frontmatter: {}, body: '\n---\n\nNote: one plan: all of it.\n\n---\n\nTwo\n' })
+    expect(writeSectionFile({ filePath: f, content: cards, params: {} })).toBe('unchanged')
+    // CONTROL — with settings above it, it needs none
+    const g = join(dir, 'more.md')
+    writeSectionFile({ filePath: g, content: cards, params: { type: 'Cards' } })
+    expect(readFileSync(g, 'utf8')).toMatch(/^---\ntype: Cards\n---\n\n---\n\nNote/)
   })
 
   it('is idempotent', () => {

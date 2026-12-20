@@ -40,6 +40,7 @@ import yaml from 'js-yaml'
 import { YAML_OPTIONS } from '../utils/yaml-schema.js'
 import { proseMirrorToMarkdown } from '@uniweb/content-writer'
 import { parseFrontmatter } from './entity-source.js'
+import { cutFrontmatter } from '../utils/frontmatter.js'
 import { setYamlKeyFirst } from './yaml-edit.js'
 import { isProseMirrorField } from './data-schema.js'
 import { recordFileLayout, contentBodyTarget } from './record-layout.js'
@@ -122,15 +123,15 @@ export function backfillUuid(filePath, uuid) {
     }
   } else if (ext === '.md') {
     const { frontmatter, body } = parseFrontmatter(text, filePath)
-    // Split as `parseFrontmatter` splits, so the frontmatter edited is the one it reads and
+    // Cut where `parseFrontmatter` cuts, so the frontmatter edited is the one it reads and
     // everything around it stays byte for byte.
-    const parts = text.split('---\n')
-    const edited = text.trimStart().startsWith('---') && parts.length >= 3 ? setYamlKeyFirst(parts[1], '$uuid', uuid) : null
-    if (edited !== null) next = [parts[0], edited, ...parts.slice(2)].join('---\n')
+    const cut = cutFrontmatter(text, filePath)
+    const edited = cut ? setYamlKeyFirst(cut.yaml, '$uuid', uuid) : null
+    if (edited !== null) next = cut.open + edited + cut.close + cut.body
     else {
       next = `---\n${yaml.dump(withUuidFirst(frontmatter, uuid))}---\n${body}`
       // A file with no frontmatter gains one, which loses nothing.
-      rewritten = text.trimStart().startsWith('---')
+      rewritten = cut !== null || Object.keys(frontmatter).length > 0
     }
   } else {
     return { status: 'deferred', message: `${ext || '(no extension)'} back-fill is not yet implemented` }
@@ -299,9 +300,10 @@ export function renderEntityDocument({ document, declaration, format, sourceLoca
   if (!layout.sections.some(([name]) => document?.[name] != null)) {
     throw new Error("uwx/render: the entity holds none of its data schema's sections — nothing to write")
   }
-  // Markdown: the content body field, wherever its single section is, becomes the body.
+  // The content body field, wherever its single section is: a markdown file's body, and the field
+  // a free-form translation is of, whatever the file's format.
   const { target } = contentBodyTarget(declaration)
-  const dec = { sourceLocale, collector, freeformRelPath, refName, context, bodyAt: format === 'md' ? target : null, body: '' }
+  const dec = { sourceLocale, collector, freeformRelPath, refName, context, bodyAt: target, lifted: format === 'md', body: '' }
 
   const record = {}
   if (document?.$uuid) record.$uuid = document.$uuid
@@ -352,7 +354,7 @@ function decodeRecord(fields, value, dec, sectionName) {
     }
     const isBody = Boolean(dec.bodyAt) && sectionName === dec.bodyAt.section && key === dec.bodyAt.key
     const decoded = decodeLeaf(raw, field, dec, isBody, key)
-    if (isBody) dec.body = typeof decoded === 'string' ? decoded : String(decoded ?? '')
+    if (isBody && dec.lifted) dec.body = typeof decoded === 'string' ? decoded : String(decoded ?? '')
     // A translatable value with no text in any language is no value: the field is not written.
     else if (decoded !== undefined) out[key] = decoded
   }
@@ -373,8 +375,9 @@ function decodeList(def, value, dec) {
 }
 
 // A leaf's authored value. A localized SCALAR's target locales are captured into the
-// collector — a markdown body's too, keyed by its whole text as the records extractor keys it
-// (a ProseMirror body's are captured by `unwrapLocalizedContent`, with its free-form path); a
+// collector — a markdown body's too, keyed by its whole text as the records extractor keys it, but
+// for one kept as a free-form file (`outsideFreeform`; a ProseMirror body's are captured by
+// `unwrapLocalizedContent`, with its free-form path); a
 // list of localized values is unwrapped element by element. ⛔ Until 2026-09-26 a body was
 // taken to be ProseMirror, so a markdown one's translations were captured nowhere and a
 // clone rendered it in the source language.
@@ -391,8 +394,23 @@ function decodeLeaf(raw, field, dec, isBody, key) {
     for (const item of raw) dec.collector?.add(item, dec.context)
     return unwrapLocalizedList(raw, dec.sourceLocale)
   }
-  dec.collector?.add(raw, dec.context)
+  dec.collector?.add(isBody ? outsideFreeform(raw, dec) : raw, dec.context)
   return unwrapLocalized(raw, dec.sourceLocale)
+}
+
+// A markdown body's translations less the ones the site keeps as free-form files, each noted to go
+// back into its file. ⛔ Until 2026-12-19 they went to the strings with the rest, where the file,
+// which is read first, hid them.
+function outsideFreeform(raw, dec) {
+  const { collector, sourceLocale, freeformRelPath } = dec
+  if (!collector || !raw || typeof raw !== 'object') return raw
+  const strings = {}
+  for (const [locale, value] of Object.entries(raw)) {
+    const kept = locale !== sourceLocale && typeof value === 'string' ? collector.keptFreeform(locale, freeformRelPath) : null
+    if (kept) collector.noteFreeform(locale, value, raw[sourceLocale], kept)
+    else strings[locale] = value
+  }
+  return strings
 }
 
 // A reference comes back as the backend's uuid; the file names its record by handle — the

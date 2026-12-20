@@ -238,7 +238,6 @@ async function localizeContentTree(pages, layoutSections, sourceLocale, targetLo
     if (page) {
       const section = { stableId }
       for (const locale of targetLocales) {
-        // loadFreeformTranslation returns { content, frontmatter, … } — the doc is `.content`.
         const body = (await loadFreeformTranslation(section, page, locale, freeformBase))?.content
         if (!body) continue
         // Promote a bare source doc to the localized-map form before adding the

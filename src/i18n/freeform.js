@@ -23,16 +23,61 @@ import { existsSync } from 'node:fs'
 import { join, relative, dirname, sep } from 'node:path'
 import yaml from 'js-yaml'
 import { poolDirsForSchema, schemaForPoolDirs, RECORDS_DIR } from '../site/entity-pool.js'
-import { parseFrontmatter } from '../utils/frontmatter.js'
+import { parseFrontmatter, OPENS_WITH_DIVIDER } from '../utils/frontmatter.js'
 import { computeSourceHash } from './freeform-manifest.js'
+import { RECORD_LOCALES_DIR } from './locales.js'
 import { layoutAreaRoute } from '../site/layout-folder.js'
 import { warnOutsideVocabulary } from '../site/vocabulary-warnings.js'
 import { markdownToProseMirror } from '@uniweb/content-reader'
 import { placeKey, translationContext } from './extract.js'
 
+/** A path as the person running the command sees it. */
+const shown = (path) => relative(process.cwd(), path)
+
 /** Report what a translation's markdown could not honour, naming the file. */
 function warnFor(filePath) {
-  return (message) => console.warn(`[i18n] ${relative(process.cwd(), filePath)}: ${message}`)
+  return (message) => console.warn(`[i18n] ${shown(filePath)}: ${message}`)
+}
+
+// The frontmatter already reported, by file: a build reads a record's file once for each query over it.
+const reported = new Set()
+
+/**
+ * A free-form translation's markdown: the file whole, since it is a BODY and nothing else, on every
+ * lane. So a `---` over a blank line at its top is a divider, whatever follows it.
+ *
+ * Frontmatter written in one is left out, and said: a section's settings are its own file's, and a
+ * record's other text is translated in `locales/records/<language>.json`, where the app's edits to it
+ * come back.
+ *
+ * ⛔ Until 2026-12-19 the first two `---` were frontmatter's whatever they held, so a translation that
+ * opens with a divider, as a pull writes one whose section does, lost its first card in a build and a
+ * push alike. And a static build merged a record's frontmatter into the record, where a push sent the
+ * body without it.
+ *
+ * @param {string} text - the file's text
+ * @param {string} filePath
+ * @param {(keys: string[]) => void} [onFrontmatter] - told the keys of frontmatter that was left out
+ * @returns {string}
+ * @throws {Error} when frontmatter is opened and does not parse as YAML
+ */
+export function freeformBody(text, filePath, onFrontmatter = null) {
+  const read = text.replace(/\r\n/g, '\n')
+  if (OPENS_WITH_DIVIDER.test(read)) return read
+  const { frontmatter, body } = parseFrontmatter(read, filePath)
+  const keys = Object.keys(frontmatter)
+  if (keys.length) onFrontmatter?.(keys)
+  return body
+}
+
+/** Say once that a translation's frontmatter is not read, and where what it says belongs. */
+function reportFrontmatter(filePath, instead) {
+  return (keys) => {
+    const said = `${filePath}\n${keys.join()}`
+    if (reported.has(said)) return
+    reported.add(said)
+    warnFor(filePath)(`its frontmatter (${keys.join(', ')}) is not read. A free-form translation is the body alone: ${instead}`)
+  }
 }
 
 /**
@@ -89,7 +134,7 @@ export function movedFreeformPath(path) {
 }
 
 /**
- * Load free-form translation for a section
+ * Load free-form translation for a section — its body (`freeformBody`)
  *
  * Resolution order:
  *   1. page-ids/{pageId}/{stableId}.md (if page has id:)
@@ -111,8 +156,11 @@ export async function loadFreeformTranslation(section, page, locale, localesDir)
     if (!existsSync(filePath)) continue
 
     try {
-      const content = await readFile(filePath, 'utf-8')
-      const { frontmatter, body } = parseFrontmatter(content, filePath)
+      const body = freeformBody(
+        await readFile(filePath, 'utf-8'),
+        filePath,
+        reportFrontmatter(filePath, `the section's settings are its own file's.`)
+      )
 
       // Convert markdown body to ProseMirror — HTML in it shows as written,
       // except `<br>`, and the translator is told which file.
@@ -121,7 +169,6 @@ export async function loadFreeformTranslation(section, page, locale, localesDir)
 
       return {
         content: proseMirrorContent,
-        frontmatter,
         filePath,
         relativePath: relative(join(localesDir, 'freeform', locale), filePath)
       }
@@ -151,7 +198,8 @@ export async function loadFreeformTranslation(section, page, locale, localesDir)
  * @param {string} schema - the entity's model ref (`@/name` or `@org/name`)
  * @param {string} locale - Locale code
  * @param {string} localesDir - Path to locales directory
- * @returns {Promise<Object|null>} Parsed translation { frontmatter, content, markdown } or null
+ * @returns {Promise<Object|null>} Parsed translation { content, markdown } or null — the body as a
+ *   document, and as its markdown source, which is what a `markdown` body field holds
  */
 export async function loadFreeformRecord(item, schema, locale, localesDir) {
   const slug = item.slug
@@ -167,17 +215,18 @@ export async function loadFreeformRecord(item, schema, locale, localesDir) {
   if (!existsSync(filePath)) return null
 
   try {
-    const content = await readFile(filePath, 'utf-8')
-    const { frontmatter, body } = parseFrontmatter(content, filePath)
+    const body = freeformBody(
+      await readFile(filePath, 'utf-8'),
+      filePath,
+      reportFrontmatter(filePath, `the record's other text is translated in ${shown(join(localesDir, RECORD_LOCALES_DIR, `${locale}.json`))}.`)
+    )
 
     // Convert markdown body to ProseMirror (if body exists)
     const proseMirrorContent = body.trim() ? markdownToProseMirror(body, { onWarning: warnFor(filePath) }) : null
     if (proseMirrorContent) warnOutsideVocabulary(proseMirrorContent, warnFor(filePath))
 
     return {
-      frontmatter: Object.keys(frontmatter).length > 0 ? frontmatter : null,
       content: proseMirrorContent,
-      // The body's markdown source — what a markup `text` body field holds.
       markdown: proseMirrorContent ? body : null,
       filePath,
       relativePath: relative(join(localesDir, 'freeform', locale), filePath)
