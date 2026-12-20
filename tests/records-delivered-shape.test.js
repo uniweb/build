@@ -290,6 +290,100 @@ describe('a reference is delivered as a host delivers it — { entity, brief }',
   })
 })
 
+describe('a reference to a draft is left out wherever the draft is (2026-12-19)', () => {
+  // As a host leaves out a reference to a record kept off the site: the field is absent, and a list
+  // loses the element. Until then a component received the draft's name where it reads a card.
+  const talks = { talks: { schema: '@/talk' } }
+  const setup = () => {
+    site('talks:\n  schema: "@/talk"\n')
+    w('site/records/speaker/ada.yml', 'name: Ada Lovelace\n')
+    w('site/records/speaker/secret.yml', '$uuid: OWN-SECRET\nname: Not Announced\ndraft: true\n')
+  }
+  const compiled = async (options) => {
+    const warnings = []
+    console.warn = (m) => warnings.push(String(m))
+    const byQuery = await processQueries(SITE, talks, undefined, '/', options)
+    await writeQueryFiles(SITE, byQuery, talks)
+    return { talk: byQuery.talks[0], warnings }
+  }
+
+  it('the field is absent and a list loses the element, in the list and in the record whole', async () => {
+    setup()
+    w('site/records/talk/opening.yml', 'title: Opening\nspeaker: secret\npanel: [ada, secret]\n')
+    const { warnings } = await compiled()
+    for (const record of [read('public/data/talks.json')[0], read('public/data/talks/opening.json')]) {
+      expect(record.$name).toBe('opening')
+      const held = record.brief ?? record // the record whole keeps its fields under their section
+      expect(held.title).toBe('Opening')
+      expect(held).not.toHaveProperty('speaker')
+      expect(held.panel).toEqual([{ brief: { name: 'Ada Lovelace' } }])
+    }
+    // It names a record, so there is nothing to warn about, and nothing of the draft is written.
+    expect(warnings.filter((m) => /is called that/.test(m))).toEqual([])
+    expect(readFileSync(join(SITE, 'public/data/talks.json'), 'utf8')).not.toMatch(/secret|Not Announced/i)
+    expect(readFileSync(join(SITE, 'public/data/talks/opening.json'), 'utf8')).not.toMatch(/secret|Not Announced/i)
+  })
+
+  it('a list of drafts alone is an empty list', async () => {
+    setup()
+    w('site/records/talk/opening.yml', 'title: Opening\npanel: [secret]\n')
+    expect((await compiled()).talk.panel).toEqual([])
+  })
+
+  it('named by its own id too', async () => {
+    setup()
+    w('site/records/talk/opening.yml', 'title: Opening\nspeaker: OWN-SECRET\n')
+    expect((await compiled()).talk).not.toHaveProperty('speaker')
+  })
+
+  it('a preview that shows drafts (`uniweb dev --hidden`) delivers its card', async () => {
+    setup()
+    w('site/records/talk/opening.yml', 'title: Opening\nspeaker: secret\n')
+    const { talk } = await compiled({ includeDrafts: true })
+    expect(talk.speaker).toEqual({ entity: 'OWN-SECRET', brief: { name: 'Not Announced' } })
+  })
+
+  it('a name a delivered record has as well is that record', async () => {
+    setup()
+    w('site/records/speaker/2026/ada.yml', 'name: Another Ada\ndraft: true\n')
+    w('site/records/talk/opening.yml', 'title: Opening\nspeaker: ada\n')
+    expect((await compiled()).talk.speaker).toEqual({ brief: { name: 'Ada Lovelace' } })
+  })
+
+  it('inside a list of rows, the row stays without it', async () => {
+    setup()
+    w('fdn/schemas/talk.yml', "name: talk\nfields:\n  title: string\n  credits: { type: object, many: true, fields: { who: { ref: '@/speaker' }, role: string } }\n")
+    w('site/records/talk/opening.yml', 'title: Opening\ncredits:\n  - { who: secret, role: Host }\n  - { who: ada, role: Guest }\n')
+    expect((await compiled()).talk.credits).toEqual([{ role: 'Host' }, { who: { brief: { name: 'Ada Lovelace' } }, role: 'Guest' }])
+  })
+
+  it('a card names its own references, less one to a draft', async () => {
+    // One hop, as on a host: a reference inside a card is a name, never opened. A draft's name is
+    // its file's, which says what the draft is, so it is left out there as well.
+    setup()
+    w('fdn/schemas/speaker.yml', "name: speaker\nfields:\n  name: string\n  employer: { ref: '@/company' }\n  clients: { ref: '@/company', many: true }\n")
+    w('fdn/schemas/company.yml', 'name: company\nfields:\n  name: string\n')
+    w('site/records/company/acme.yml', 'name: Acme\n')
+    w('site/records/company/stealth.yml', 'name: Stealth\ndraft: true\n')
+    w('site/records/speaker/ada.yml', 'name: Ada Lovelace\nemployer: stealth\nclients: [acme, stealth]\n')
+    w('site/records/talk/opening.yml', 'title: Opening\nspeaker: ada\n')
+    expect((await compiled()).talk.speaker).toEqual({ brief: { name: 'Ada Lovelace', clients: ['acme'] } })
+    expect((await compiled({ includeDrafts: true })).talk.speaker).toEqual({
+      brief: { name: 'Ada Lovelace', employer: 'stealth', clients: ['acme', 'stealth'] },
+    })
+  })
+
+  it('in every language the site is built in', async () => {
+    setup()
+    w('site/records/talk/opening.yml', 'title: Opening\nspeaker: secret\npanel: [ada, secret]\n')
+    await compiled()
+    await buildLocalizedRecords(SITE, { locales: ['es'], outputDir: join(SITE, 'dist') })
+    expect(read('dist/es/data/talks.json')[0].panel).toEqual([{ brief: { name: 'Ada Lovelace' } }])
+    expect(readFileSync(join(SITE, 'dist/es/data/talks.json'), 'utf8')).not.toMatch(/secret/i)
+    expect(readFileSync(join(SITE, 'dist/es/data/talks/opening.json'), 'utf8')).not.toMatch(/secret/i)
+  })
+})
+
 describe('a delivered record is translated where it holds its body', () => {
   const queries = { posts: { schema: '@/post' } }
   const setup = async () => {

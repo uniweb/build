@@ -32,6 +32,9 @@ beforeAll(async () => {
   // Named by its file's name — a `slug:` names nothing since 2026-09-27.
   write(join(siteRoot, 'records', 'speaker', 'grace.md'), '---\nname: Grace\n---\n')
   write(join(siteRoot, 'records', 'talk', 'good.yml'), 'title: Good\nspeaker: ada\npanel: [ada, grace]\n')
+  // A reference to a draft names a record, which a push sends too: nothing to report.
+  write(join(siteRoot, 'records', 'speaker', 'soon.yml'), 'name: Soon\ndraft: true\n')
+  write(join(siteRoot, 'records', 'talk', 'early.yml'), 'title: Early\nspeaker: soon\npanel: [ada, soon]\n')
   write(join(siteRoot, 'records', 'talk', 'bad.yml'), 'title: Bad\nspeaker: adaa\npanel: [ada, nobody]\n')
   write(join(siteRoot, 'records', 'talk', 'remote.yml'), 'title: Remote\nspeaker: 01a0d4fb-b326-7241-933b-cf05db69731d\n')
   report = await validateDataInputs({ siteRoot, foundationPath })

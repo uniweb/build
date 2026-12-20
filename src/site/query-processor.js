@@ -67,6 +67,7 @@ import { isDraftRecord } from './record-draft.js'
 import { refuseNotOneRecord } from './record-file.js'
 import { resolveRecordSchemas, resolveQueriesConfig, dataKeyTyping } from './queries-config.js'
 import { keyOfDefaultRef } from '../uwx/data-key-types.js'
+import { readEntityFile } from '../uwx/entity-source.js'
 import { standardTypeFor } from './standard-type-for.js'
 import { isBackendModel, backendRecordsRefusal, backendQueryNote } from '../backend-models.js'
 import { parseFrontmatter } from '../utils/frontmatter.js'
@@ -924,20 +925,40 @@ async function processFileRecord(e, config, siteDir, recordsRoot, basePath) {
  * query selects them — and without their own references delivered, as a host delivers
  * one level.
  *
- * A reference names its record by handle — its file's name, or `slug:` — or by the id
- * its file carries. One that names no record of its schema is delivered as written, with
- * a warning; `uniweb validate` reports it too.
+ * A reference names its record by its handle, or by the id its file carries. One that names no
+ * record of its schema is delivered as written, with a warning; `uniweb validate` reports it too.
+ *
+ * ⭐ A REFERENCE TO A DRAFT IS LEFT OUT WHEREVER THE DRAFT IS [Diego, 2026-12-19]: the field is
+ * absent and a list loses the element, as a host leaves out a reference to a record kept off the
+ * site. So too inside a card, whose own references stay names: a host names them by id, and a
+ * draft's file name can say what it is. ⛔ Until then a component received the draft's name where it
+ * reads a card, and the build warned that no record is called that.
  */
 function referenceHydrator({ poolBySchema, dataSchemas, siteDir, recordsRoot, basePath, includeDrafts, drafts = null, unsendable = null }) {
   const targets = new Map() // schema ref → Map(name or own id → the delivered reference)
+  const leftOut = new Map() // schema ref → the names and own ids of the drafts this run leaves out
   const warned = new Set()
+
+  const noteDrafts = async (refs) => {
+    for (const ref of refs) {
+      if (!leftOut.has(ref)) leftOut.set(ref, includeDrafts ? new Set() : await draftNames(poolBySchema.get(ref) || []))
+    }
+  }
+  const namesDraft = (ref, value) => typeof value === 'string' && leftOut.get(ref)?.has(value) === true
+
+  // What a card does with its own references: it keeps each name, less a draft's.
+  const named = {
+    deliver: (schema, record, where, { file = false } = {}) =>
+      mapReferences(schema, record, (value, { ref }) => (namesDraft(ref, value) ? undefined : value), { delivered: !file }),
+  }
 
   const load = async (ref) => {
     const schema = dataSchemas[ref] || null
     const pooled = poolBySchema.get(ref) || []
     const byName = new Map()
     if (!schema || pooled.length === 0) return byName
-    const config = { schema: ref, dataSchema: schema, includeDrafts, drafts, excerpt: { maxLength: 160 }, references: null, unsendable }
+    await noteDrafts(collectNestedRefs(schema))
+    const config = { schema: ref, dataSchema: schema, includeDrafts, drafts, excerpt: { maxLength: 160 }, references: named, unsendable }
     const keys = briefKeysOf(schema)
     for (const result of await readPooledRecords(pooled, config, siteDir, recordsRoot, basePath)) {
       for (const record of [result].flat()) {
@@ -954,8 +975,9 @@ function referenceHydrator({ poolBySchema, dataSchemas, siteDir, recordsRoot, ba
   }
 
   return {
-    async prepare(refs) {
-      for (const ref of refs || []) {
+    async prepare(refs = []) {
+      await noteDrafts(refs)
+      for (const ref of refs) {
         if (!targets.has(ref)) targets.set(ref, await load(ref))
       }
     },
@@ -966,6 +988,7 @@ function referenceHydrator({ poolBySchema, dataSchemas, siteDir, recordsRoot, ba
         (value, { path, ref }) => {
           const hit = typeof value === 'string' ? targets.get(ref)?.get(value) : undefined
           if (hit) return hit
+          if (namesDraft(ref, value)) return undefined
           const key = `${where} ${path}`
           if (typeof value === 'string' && !warned.has(key)) {
             warned.add(key)
@@ -977,6 +1000,29 @@ function referenceHydrator({ poolBySchema, dataSchemas, siteDir, recordsRoot, ba
       )
     },
   }
+}
+
+// What a reference may name each draft among these records by: its handle, and the id its file
+// carries. A name a delivered record has as well is that record's. Read from the files' data alone,
+// since a draft this run leaves out is not processed (`withheld`); a file that cannot be read is no
+// draft here, and what reads it as a record says what is wrong with it.
+async function draftNames(pooled) {
+  const drafts = new Set()
+  const delivered = new Set()
+  await Promise.all(
+    pooled.map(async (e) => {
+      try {
+        // A file record is its file, and nothing in it is read (`file-records.js`).
+        for (const { slug, data } of e.fileRecord ? [{ slug: e.slug }] : await readEntityFile(e.absPath)) {
+          const names = isDraftRecord(data, e.relPath) ? drafts : delivered
+          names.add(String(slug))
+          if (typeof data?.$uuid === 'string') names.add(data.$uuid)
+        }
+      } catch {}
+    })
+  )
+  for (const name of delivered) drafts.delete(name)
+  return drafts
 }
 
 // The keys of a record's brief — the fields of the section a reference hydrates to: the

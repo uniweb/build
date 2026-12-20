@@ -221,6 +221,18 @@ describe('emitSyncPackages — a reference to a record the same push creates', (
     expect(pkg.namesNew).toEqual(['@acme/talk talk/opening'])
   })
 
+  it('a reference to a draft is sent like any other, and the draft as a record kept off the site', async () => {
+    // What a site delivers leaves the reference out (`records-delivered-shape.test.js`); the link is kept.
+    site({ required: true })
+    w('records/speaker/soon.yml', 'name: Soon\ndraft: true\n')
+    w('records/talk/opening.yml', 'title: Opening\nspeaker: soon\n')
+    const pkg = await emitSyncPackages(SITE, { backend: ORIGIN })
+    expect(pkg.refusals).toEqual([])
+    expect(entityIn(pkg, 'talk/opening').brief.speaker).toEqual({ $ref: 'speaker/soon' })
+    expect(entityIn(pkg, 'speaker/soon').$disabled).toBe(true)
+    expect(entityIn(pkg, 'speaker/ada')).not.toHaveProperty('$disabled') // CONTROL
+  })
+
   it('⭐ every $ref names an entity the same package carries', async () => {
     site({ required: true })
     w('records/speaker/grace.yml', 'name: Grace\n')
