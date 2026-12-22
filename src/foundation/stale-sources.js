@@ -378,6 +378,12 @@ export function libraryLine(lib, stylesDir) {
   return ownStylesheet(lib) ? `@import "${lib.name}/styles.css";` : sourceLine(lib, stylesDir)
 }
 
+/** Whether any code of the package at `dir` imports from the one it depends on as `name`. */
+function importsFrom(dir, name) {
+  const from = new RegExp(`\\b(?:from|import)\\s*\\(?\\s*(["'])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:/[^"']*)?\\1`)
+  return codeFiles(dir).some((file) => from.test(withoutComments(readFileSync(file, 'utf8'))))
+}
+
 /**
  * ⭐ The libraries a foundation bundles whose classes no `@source` reads: local packages it depends
  * on (`librariesOf`), outside the stylesheet's folder, that write classes, and packages installed from
@@ -393,6 +399,9 @@ export function libraryLine(lib, stylesDir) {
  * ⚖️ It errs toward saying nothing, as `unreadFolders` does: any `@source` at, above or inside a
  * library reads it, and a library that writes no classes needs none. A library inside the
  * stylesheet's folder is the foundation's code to `unreadFolders`.
+ *
+ * ⚖️ One it depends on and imports nothing from is not bundled, such as a library installed for its
+ * data types alone: there are no classes of it to miss, and its stylesheet would only add them all.
  *
  * ⭐ Of the packages installed from a release, only one that exports a `styles.css` with a `@source`
  * to its own files is spoken for: it says itself that its classes are for a foundation's Tailwind to
@@ -429,6 +438,9 @@ export function unreadLibraries(stylesPath, packageDir) {
   // it is told to. A library's is where a line for what that library depends on can go.
   const sheets = new Set()
   const read = followed(pathsRead(stylesheet, sheets, [...local, ...installed]))
+  // The library that brings this one, when the foundation doesn't depend on it itself.
+  const via = (lib) => local.find((l) => l.dir === lib.from)
+  const bundled = (lib) => importsFrom(lib.from, lib.name) && (!via(lib) || bundled(via(lib)))
   const unread = []
   for (const lib of [...local, ...installed]) {
     if (!lib.at && (lib.dir === dir || lib.dir.startsWith(dir + sep))) continue
@@ -438,8 +450,8 @@ export function unreadLibraries(stylesPath, packageDir) {
       if (writesClasses(withoutComments(readFileSync(file, 'utf8')))) files++
     }
     // An installed one may ship its code built, where `codeFiles` doesn't look; its stylesheet said it.
-    if (!files && !lib.at) continue
-    const through = local.find((l) => l.dir === lib.from)
+    if ((!files && !lib.at) || !bundled(lib)) continue
+    const through = via(lib)
     const theirs = through && ownStylesheet(through)
     const to = theirs && sheets.has(theirs) ? through.name : null
     // Its name resolves from the package that depends on it alone; from anywhere else, a path does.

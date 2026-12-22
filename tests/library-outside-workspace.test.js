@@ -203,6 +203,7 @@ describe('unreadLibraries', () => {
     write(top, {
       'classic/package.json': JSON.stringify({ name: 'classic', dependencies: { 'acme-shared': 'file:../acme-shared' } }),
       'classic/styles.css': styles,
+      'classic/sections/Card/index.jsx': "export { default } from 'acme-shared/Card.jsx'\n",
       'acme-shared/package.json': JSON.stringify({ name: 'acme-shared', exports: { './styles.css': './styles.css' } }),
       'acme-shared/styles.css': '@source "./**/*.jsx";\n',
       'acme-shared/Card.jsx': 'export default () => <div className="p-4 text-heading" />\n'
