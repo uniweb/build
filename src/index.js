@@ -85,11 +85,12 @@ export {
 
 // Foundation source root resolution (reads package.json::main)
 export { resolveFoundationSrcDir, resolveFoundationSrcPath } from './utils/foundation-source-root.js'
-export { staleSources, staleSourceNote, unreadFolders, unreadLibraries, libraryLine } from './foundation/stale-sources.js'
+export { staleSources, staleSourceNote, unreadFolders, unreadLibraries, libraryLine, exportedFile } from './foundation/stale-sources.js'
 
 // A library is any local package a foundation depends on: the one rule for what else a foundation's
-// build reads, which the CLI's freshness check asks
-export { librariesOf, copiedLibraries, copiedLibrariesWarning } from './foundation/libraries.js'
+// build reads, which the CLI's freshness check asks. And the packages installed from a release, which
+// `add section --library` looks a published library up in
+export { librariesOf, installedPackagesOf, copiedLibraries, copiedLibrariesWarning } from './foundation/libraries.js'
 
 // Package classification (foundation vs site vs standalone schemas package)
 export { classifyPackage, isExtensionPackage, isSchemasPackage } from './utils/classify-package.js'

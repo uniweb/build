@@ -12,7 +12,7 @@
  *     named is the one a developer edits);
  *   - any other spec (`workspace:`, a version range) is where Node would find the package, up the
  *     `node_modules` folders. One installed there is a copy of a release, and only a package that
- *     links back out of `node_modules` is a library.
+ *     links back out of `node_modules` is a library (`installedPackagesOf` finds the others).
  * A foundation's `devDependencies` count, since a foundation is bundled and what it imports ships
  * whichever list names it; a library's don't, since they are its own tools. Neither do
  * `peerDependencies`, which the foundation provides. What a foundation's build leaves to the
@@ -43,13 +43,19 @@ function readPackage(dir) {
   }
 }
 
-/** Where Node finds `name` from `fromDir`: the first `node_modules/<name>` up the folders, followed. */
-function installedAt(fromDir, name) {
+/** Where Node finds `name` from `fromDir`: the first `node_modules/<name>` up the folders. */
+function foundAt(fromDir, name) {
   for (let dir = fromDir; ; dir = dirname(dir)) {
     const at = join(dir, 'node_modules', name)
-    if (existsSync(join(at, 'package.json'))) return real(at)
+    if (existsSync(join(at, 'package.json'))) return at
     if (dirname(dir) === dir) return null
   }
+}
+
+/** The folder Node finds there, links followed. */
+function installedAt(fromDir, name) {
+  const at = foundAt(fromDir, name)
+  return at && real(at)
 }
 
 /** A dependency's folder when it is local, else null. */
@@ -64,6 +70,10 @@ function libraryDir(fromDir, name, spec) {
   // still has libraries.
   return dir && !relative(fromDir, dir).split(sep).includes('node_modules') ? dir : null
 }
+
+// What a foundation is bundled from, and what a library brings with it.
+const FOUNDATION_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies']
+const LIBRARY_FIELDS = ['dependencies', 'optionalDependencies']
 
 /**
  * The libraries a package bundles, its libraries' libraries included, each once.
@@ -85,12 +95,47 @@ export function librariesOf(packageDir) {
         if (!lib || seen.has(lib)) continue
         seen.add(lib)
         found.push({ name, dir: lib, from: dir })
-        visit(lib, ['dependencies', 'optionalDependencies'])
+        visit(lib, LIBRARY_FIELDS)
       }
     }
   }
-  visit(start, ['dependencies', 'devDependencies', 'optionalDependencies'])
+  visit(start, FOUNDATION_FIELDS)
   return found
+}
+
+/**
+ * ⭐ THE PACKAGES INSTALLED FROM A RELEASE that a foundation, or a library it bundles, depends on: kit,
+ * a carousel, or a library published for foundations to use. Its files are a release's, nobody's here
+ * to edit, so most of what is asked of `librariesOf` has no meaning for one: nothing to watch, no type
+ * to register. Two things hold for a published library as for a local one: a foundation offers its
+ * section types by passing them on (`uniweb add section --library`), and the foundation's CSS has its
+ * classes only when the stylesheet reads them (`unreadLibraries`).
+ *
+ * ⚖️ Every such package, not only libraries: nothing in a package says it is one, so each caller asks
+ * what it needs of it.
+ *
+ * @param {string} packageDir - a foundation, or a workspace's root
+ * @returns {Array<{ name: string, dir: string, at: string, from: string }>} each once: the name it is
+ *   depended on by, its real folder, the `node_modules` path Node finds it at, and the real folder of
+ *   the package that depends on it, the foundation's own first
+ */
+export function installedPackagesOf(packageDir) {
+  const start = real(packageDir) ?? resolve(packageDir)
+  const found = new Map()
+  const visit = (dir, fields) => {
+    const pkg = readPackage(dir)
+    for (const field of fields) {
+      for (const [name, spec] of Object.entries(pkg?.[field] ?? {})) {
+        if (typeof spec !== 'string' || EXTERNAL.has(name) || libraryDir(dir, name, spec)) continue
+        const at = foundAt(dir, name)
+        const folder = at && real(at)
+        if (folder && !found.has(folder)) found.set(folder, { name, dir: folder, at, from: dir })
+      }
+    }
+  }
+  visit(start, FOUNDATION_FIELDS)
+  for (const lib of librariesOf(start)) visit(lib.dir, LIBRARY_FIELDS)
+  return [...found.values()]
 }
 
 /**

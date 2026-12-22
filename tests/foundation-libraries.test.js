@@ -11,7 +11,7 @@ import { describe, test, expect, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { librariesOf as librariesWithDependents } from '../src/foundation/libraries.js'
+import { installedPackagesOf, librariesOf as librariesWithDependents } from '../src/foundation/libraries.js'
 
 // Each library as these tests name it: by its name and folder (`from`, the package depending on
 // it, has a test of its own below).
@@ -177,5 +177,55 @@ describe("a library's libraries", () => {
     const ws = workspace()
     mkdirSync(join(ws, 'bare'))
     expect(librariesOf(join(ws, 'bare'))).toEqual([])
+  })
+})
+
+describe('a package installed from a release', () => {
+  /** `name` installed in `fromDir` as pnpm installs one: a link into the store. */
+  function installed(ws, fromDir, name, json = {}) {
+    const copy = pkg(join(ws, 'node_modules', '.pnpm', `${name.replace('/', '+')}@1.0.0`, 'node_modules', name), { name, version: '1.0.0', ...json })
+    link(fromDir, name, copy)
+    return copy
+  }
+
+  test('⭐ each one the foundation depends on: its real folder, where Node finds it, and what depends on it', () => {
+    const ws = workspace()
+    const classic = pkg(join(ws, 'classic'), { dependencies: { '@acme/sections': '^1.0.0' }, devDependencies: { charts: '~2.0.0' } })
+    const sections = installed(ws, classic, '@acme/sections')
+    const charts = installed(ws, classic, 'charts')
+    expect(installedPackagesOf(classic)).toEqual([
+      { name: '@acme/sections', dir: sections, at: join(classic, 'node_modules', '@acme/sections'), from: classic },
+      { name: 'charts', dir: charts, at: join(classic, 'node_modules', 'charts'), from: classic }
+    ])
+  })
+
+  test('one npm hoisted to the root', () => {
+    const ws = workspace()
+    const classic = pkg(join(ws, 'classic'), { dependencies: { charts: '^1.0.0' } })
+    const charts = pkg(join(ws, 'node_modules', 'charts'), { name: 'charts' })
+    expect(installedPackagesOf(classic)).toEqual([{ name: 'charts', dir: charts, at: charts, from: classic }])
+  })
+
+  test("one a library of the foundation depends on, by that library; the foundation's own first", () => {
+    const ws = workspace()
+    const ui = pkg(join(ws, 'ui'), { name: 'ui', dependencies: { charts: '^1.0.0', shared: '^1.0.0' }, devDependencies: { tool: '^1.0.0' } })
+    const classic = pkg(join(ws, 'classic'), { dependencies: { ui: 'file:../ui', shared: '^1.0.0' } })
+    for (const name of ['charts', 'shared', 'tool']) installed(ws, ui, name)
+    installed(ws, classic, 'shared')
+    expect(installedPackagesOf(classic).map(({ name, from }) => [name, from])).toEqual([
+      ['shared', classic],
+      ['charts', ui]
+    ])
+  })
+
+  test('CONTROL: not a library of the workspace, a copy of one, an external, or one not installed', () => {
+    const ws = workspace()
+    const ui = pkg(join(ws, 'ui'), { name: 'ui' })
+    pkg(join(ws, 'beside'), { name: 'beside' })
+    const classic = pkg(join(ws, 'classic'), { dependencies: { ui: 'workspace:*', beside: 'file:../beside', react: '^19.0.0', gone: '^1.0.0' } })
+    link(classic, 'ui', ui)
+    installed(ws, classic, 'beside')
+    installed(ws, classic, 'react')
+    expect(installedPackagesOf(classic)).toEqual([])
   })
 })

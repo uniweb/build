@@ -20,7 +20,7 @@
  * names nothing, so the line is still reported.
  *
  * A folder no `@source` names is the same loss from the other side: see `unreadFolders`, and
- * `unreadLibraries` for the local packages a foundation bundles.
+ * `unreadLibraries` for the libraries a foundation bundles.
  *
  * @module @uniweb/build/foundation/stale-sources
  */
@@ -28,7 +28,7 @@
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { librariesOf } from './libraries.js'
+import { installedPackagesOf, librariesOf } from './libraries.js'
 
 // `@source not "…"` excludes a path and `@source inline("…")` names no path: neither has a quote
 // right after the keyword.
@@ -128,6 +128,8 @@ const USES_TAILWIND = /@import\s+["']tailwindcss/
 // `source(…)` on the import sets Tailwind's root: "./" reads the foundation in every build, `none`
 // in no build. Either way a site build and the foundation's own agree.
 const SETS_ITS_ROOT = /@import\s+["']tailwindcss[^"']*["'][^;]*\bsource\(/
+// …and the folder it names, which it reads.
+const ROOT = /@import\s+["']tailwindcss[^"']*["'][^;]*\bsource\(\s*(["'])(.+?)\1\s*\)/g
 
 // ⚖️ A class written here, not one passed along (`className={className}`), nor a param declared
 // with that name (`className: { type: 'string' }`).
@@ -180,8 +182,12 @@ function codeFiles(dir, found = []) {
  * The file a library's `exports` gives a subpath (`./styles.css`), or null when the map refuses it.
  * With no map, every file is reachable by its path. A string or an array, or a map of conditions
  * alone, exports `.` only.
+ *
+ * @param {string} libDir
+ * @param {string} subpath
+ * @returns {string|null} its path, whether or not the file is there
  */
-function exportedFile(libDir, subpath) {
+export function exportedFile(libDir, subpath) {
   let pkg = null
   try {
     pkg = JSON.parse(readFileSync(join(libDir, 'package.json'), 'utf8'))
@@ -197,15 +203,18 @@ function exportedFile(libDir, subpath) {
     const t = target(exp[subpath])
     return t ? join(libDir, t) : null
   }
-  // A pattern: the longest key whose part before the star the subpath starts with, as Node takes it.
+  // A pattern: of the keys that match the subpath around their star, the one with the most before
+  // it, as Node takes it. A match the map gives no file (`null`) is refused, as an exact key is.
   let best = null
   for (const [key, value] of Object.entries(exp)) {
-    const t = target(value)
-    if (!key.endsWith('*') || !t?.includes('*')) continue
-    const prefix = key.slice(0, -1)
-    if (subpath.startsWith(prefix) && (!best || prefix.length > best.prefix.length)) best = { prefix, t }
+    const star = key.indexOf('*')
+    if (star === -1) continue
+    const [before, after] = [key.slice(0, star), key.slice(star + 1)]
+    if (subpath.length < key.length || !subpath.startsWith(before) || !subpath.endsWith(after)) continue
+    if (!best || before.length > best.before.length) best = { before, after, t: target(value) }
   }
-  return best ? join(libDir, best.t.replace('*', subpath.slice(best.prefix.length))) : null
+  if (!best?.t) return null
+  return join(libDir, best.t.replaceAll('*', subpath.slice(best.before.length, subpath.length - best.after.length)))
 }
 
 /** The paths a stylesheet's `@source` lines start from, and those of the stylesheets it imports. */
@@ -218,7 +227,7 @@ function pathsRead(file, seen = new Set(), libraries = []) {
   } catch {
     return []
   }
-  const read = [...css.matchAll(SOURCE), ...css.matchAll(NOT_SOURCE)].map((m) => resolve(dirname(file), fixedPrefix(m[2])))
+  const read = [...css.matchAll(SOURCE), ...css.matchAll(NOT_SOURCE), ...css.matchAll(ROOT)].map((m) => resolve(dirname(file), fixedPrefix(m[2])))
   const require = createRequire(file)
   for (const [, , specifier] of css.matchAll(IMPORT)) {
     // ⛔ Only a `.css` specifier, as in `readByAnImport`.
@@ -310,15 +319,49 @@ export function unreadFoldersWarning(unread) {
 }
 
 /**
- * The library's own stylesheet, when importing it reads the library: its line, else null. ⛔ An
- * `exports` map that doesn't give `./styles.css` refuses the import, in Tailwind and in Node alike,
- * and so does an `exports` that is a string (until 2026-11-10 that one was read as no map at all).
+ * Whether one of the paths a stylesheet reads reads a library: at its folder, inside it, or above it.
+ * ⛔ Above, only with no `node_modules` on the way: Tailwind skips that folder, except for what a path
+ * names in it, a package or a scope, through a link too. Measured 2026-12-22 on 4.3.5: `@source ".."`
+ * read no installed package, `@source "../node_modules/@acme"` read a folder there and a link.
  */
-function libraryStylesheetLine(lib) {
+function reads(paths, lib) {
+  // An installed package is compared as it is written too, through `node_modules`, and by its real folder.
+  const places = lib.at ? [lib.dir, lib.at] : [lib.dir]
+  return paths.some((path) =>
+    places.some(
+      (place) =>
+        path === place ||
+        path.startsWith(place + sep) ||
+        (place.startsWith(path + sep) && !relative(path, place).split(sep).includes('node_modules'))
+    )
+  )
+}
+
+/** Paths as written, and where links lead: a store, or macOS's temp folder. */
+const followed = (paths) =>
+  paths.flatMap((path) => {
+    try {
+      const real = realpathSync(path)
+      return real === path ? [path] : [path, real]
+    } catch {
+      return [path]
+    }
+  })
+
+/**
+ * A library's own stylesheet, when importing it reads the library, else null. ⛔ An `exports` map that
+ * doesn't give `./styles.css` refuses the import, in Tailwind and in Node alike, and so does an
+ * `exports` that is a string (until 2026-11-10 that one was read as no map at all).
+ */
+function ownStylesheet(lib) {
   const sheet = exportedFile(lib.dir, './styles.css')
-  if (!sheet || !existsSync(sheet)) return null
-  const covers = pathsRead(sheet).some((path) => lib.dir === path || lib.dir.startsWith(path + sep))
-  return covers ? `@import "${lib.name}/styles.css";` : null
+  return sheet && existsSync(sheet) && reads(followed(pathsRead(sheet)), lib) ? sheet : null
+}
+
+/** A `@source` to a library's folder: a path, so it holds where the library's name resolves to nothing. */
+function sourceLine(lib, stylesDir) {
+  const rel = relative(stylesDir, lib.at ?? lib.dir).split(sep).join('/')
+  return `@source "${rel.startsWith('.') ? rel : `./${rel}`}";`
 }
 
 /**
@@ -332,13 +375,13 @@ function libraryStylesheetLine(lib) {
  * @returns {string}
  */
 export function libraryLine(lib, stylesDir) {
-  const rel = relative(stylesDir, lib.dir).split(sep).join('/')
-  return libraryStylesheetLine(lib) ?? `@source "${rel.startsWith('.') ? rel : `./${rel}`}";`
+  return ownStylesheet(lib) ? `@import "${lib.name}/styles.css";` : sourceLine(lib, stylesDir)
 }
 
 /**
  * ⭐ The libraries a foundation bundles whose classes no `@source` reads: local packages it depends
- * on (`librariesOf`), outside the stylesheet's folder, that write classes.
+ * on (`librariesOf`), outside the stylesheet's folder, that write classes, and packages installed from
+ * a release whose own stylesheet reads them.
  *
  * Tailwind reads the folder it is rooted in and whatever `@source` names, and a library is outside
  * the foundation. So a class only a library uses is in no CSS at all: not the foundation's own,
@@ -351,10 +394,23 @@ export function libraryLine(lib, stylesDir) {
  * library reads it, and a library that writes no classes needs none. A library inside the
  * stylesheet's folder is the foundation's code to `unreadFolders`.
  *
+ * ⭐ Of the packages installed from a release, only one that exports a `styles.css` with a `@source`
+ * to its own files is spoken for: it says itself that its classes are for a foundation's Tailwind to
+ * read. Any other may bring its own CSS, or write classes that aren't Tailwind's. Counted 2026-12-22
+ * over the 1,675 packages our projects install: the libraries we made for foundations, and no other.
+ * ⛔ Until then none was, and a foundation offering all 30 section types of an installed library built
+ * with 27 KB of CSS instead of 92, with nothing said by either build or by `doctor`.
+ *
+ * ⭐ A library that another library depends on is read from that library's stylesheet, where its name
+ * resolves, when the foundation's imports it; else by its path. ⛔ Until 2026-12-22 the line was always
+ * an import in the foundation's, and there, under pnpm, it stopped the build: `Can't resolve
+ * 'ui/styles.css'`.
+ *
  * @param {string} stylesPath - the foundation's stylesheet; none there, nothing to say
  * @param {string} packageDir - the foundation's folder, the one its package.json is in
- * @returns {Array<{ name: string, files: number, line: string }>} each library by the name the
- *   foundation depends on it by, how many of its files write classes, and the line that reads it
+ * @returns {Array<{ name: string, files: number, line: string, to?: string }>} each library by the name
+ *   it is depended on by, how many of its files write classes, the line that reads it, and, when the
+ *   line goes in another library's `styles.css` rather than the foundation's, that library's name
  */
 export function unreadLibraries(stylesPath, packageDir) {
   let stylesheet, css
@@ -367,18 +423,29 @@ export function unreadLibraries(stylesPath, packageDir) {
   if (!USES_TAILWIND.test(css)) return []
 
   const dir = dirname(stylesheet)
-  const libraries = librariesOf(packageDir)
-  const read = pathsRead(stylesheet, new Set(), libraries)
+  const local = librariesOf(packageDir)
+  const installed = installedPackagesOf(packageDir).filter((lib) => ownStylesheet(lib))
+  // The stylesheets this one is made of: those it imports and, as the lines below are named, those
+  // it is told to. A library's is where a line for what that library depends on can go.
+  const sheets = new Set()
+  const read = followed(pathsRead(stylesheet, sheets, [...local, ...installed]))
   const unread = []
-  for (const lib of libraries) {
-    if (lib.dir === dir || lib.dir.startsWith(dir + sep)) continue
-    if (read.some((path) => lib.dir === path || lib.dir.startsWith(path + sep) || path.startsWith(lib.dir + sep))) continue
+  for (const lib of [...local, ...installed]) {
+    if (!lib.at && (lib.dir === dir || lib.dir.startsWith(dir + sep))) continue
+    if (reads(read, lib)) continue
     let files = 0
     for (const file of codeFiles(lib.dir)) {
       if (writesClasses(withoutComments(readFileSync(file, 'utf8')))) files++
     }
-    if (!files) continue
-    unread.push({ name: lib.name, files, line: libraryLine(lib, dir) })
+    // An installed one may ship its code built, where `codeFiles` doesn't look; its stylesheet said it.
+    if (!files && !lib.at) continue
+    const through = local.find((l) => l.dir === lib.from)
+    const theirs = through && ownStylesheet(through)
+    const to = theirs && sheets.has(theirs) ? through.name : null
+    // Its name resolves from the package that depends on it alone; from anywhere else, a path does.
+    const byPath = through && !to
+    if (!byPath) sheets.add(ownStylesheet(lib))
+    unread.push({ name: lib.name, files, line: byPath ? sourceLine(lib, dir) : libraryLine(lib, to ? dirname(theirs) : dir), ...(to && { to }) })
   }
   return unread
 }
@@ -387,17 +454,23 @@ export function unreadLibraries(stylesPath, packageDir) {
  * What a foundation build, a site build and `uniweb dev` print when `unreadLibraries` finds any,
  * each the CSS it makes: a site build of a stale foundation runs both builds, and says both.
  *
- * @param {Array<{ name: string, line: string }>} unread
+ * @param {Array<{ name: string, line: string, to?: string }>} unread
  * @param {{ build?: 'foundation'|'site' }} [options] - the build that prints it
  */
 export function unreadLibrariesWarning(unread, { build = 'site' } = {}) {
   const named = unread.map(({ name }) => name).join(', ')
   const many = unread.length > 1
   const lost = build === 'foundation' ? "the foundation's CSS, which a hosted site loads with it" : "this site's CSS, and from the foundation's own"
-  return [
-    `[uniweb] The foundation bundles ${named}, and its styles.css reads no classes from ${many ? 'them' : 'it'}, so any class only ${many ? 'they write is' : 'it writes is'} missing from ${lost}. Add to the foundation's styles.css:`,
-    ...unread.map(({ line }) => `  ${line}`)
-  ].join('\n')
+  // The foundation's stylesheet first, then each library's that takes a line of its own. (`null`, not
+  // `undefined`: a sort puts that one last, whatever its comparator says.)
+  const stylesheets = [...new Set(unread.map(({ to }) => to ?? null))].sort((a, b) => Number(!!a) - Number(!!b))
+  const add = stylesheets.map((to) =>
+    [`Add to ${to ? `${to}'s` : "the foundation's"} styles.css:`, ...unread.filter((u) => (u.to ?? null) === to).map(({ line }) => `  ${line}`)].join('\n')
+  )
+  return (
+    `[uniweb] The foundation bundles ${named}, and its styles.css reads no classes from ${many ? 'them' : 'it'}, so any class only ${many ? 'they write is' : 'it writes is'} missing from ${lost}. ` +
+    add.join('\n')
+  )
 }
 
 /** A stale line's note: what is missing, and where it is instead when that is known. */
