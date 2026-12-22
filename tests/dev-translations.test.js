@@ -72,6 +72,9 @@ describe('uniweb dev and a site’s languages', { timeout: 15000 }, () => {
     server = fakeServer()
     plugin.configureServer(server)
     await plugin.buildStart()
+    // The server opens its watches one after another, and on macOS each restarts the event stream they
+    // share: a write in that moment, before anyone could make one, is seen by none.
+    await new Promise((done) => setTimeout(done, 100))
   }
 
   // The home page's heading in a language, as the dev server serves it; null when it serves none.
