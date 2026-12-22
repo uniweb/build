@@ -39,7 +39,9 @@ function fakeServer() {
 const HOME = '---\ntype: Hero\n---\n# Home\n'
 const french = (text) => JSON.stringify({ [computeHash('Home')]: text })
 
-describe('uniweb dev and a site’s languages', () => {
+// A watch is given 5 s to see a change, so a test that waits on one has longer than that to finish:
+// under the whole suite's load, Vitest's default of 5 s ended such a test before its watch had answered.
+describe('uniweb dev and a site’s languages', { timeout: 15000 }, () => {
   let root
   let plugin
   let server
