@@ -36,6 +36,8 @@ export const ATOMIC_PAGE_KEYS = Object.freeze([
   'seo',
   'knowledge',
   'trackSections',
+  // An app's page is often one file: the page and the app's section, `type: Board` beside `app: true`.
+  'app',
 ])
 
 const KEYS = new Set(ATOMIC_PAGE_KEYS)

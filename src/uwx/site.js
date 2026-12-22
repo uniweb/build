@@ -353,7 +353,7 @@ function mapSectionData(section) {
 }
 
 function buildPageData(config, ctx) {
-  const { slug, mode, isDynamic, paramName, isRoot, siteIndex, sourceLocale, translations, where, pageFields, unlisted } =
+  const { slug, mode, isDynamic, paramName, isRoot, siteIndex, sourceLocale, translations, where, pageFields, unlisted, appsUntaken } =
     ctx
   // The page `slug` is the localized route source — a `{lang: slug}` map (the
   // site-content Model declares it localized; greenlit 2026-06-13). The source
@@ -394,6 +394,14 @@ function buildPageData(config, ctx) {
   setIf(data, 'track_sections', config.trackSections)
   setIf(data, 'redirect', config.redirect)
   setIf(data, 'rewrite', config.rewrite)
+  // ⭐ An app's page (`app: true`): it answers every address below it that no page below it answers.
+  // Sent only to a deployment whose page Section takes the key (`siteContent.pageFields`), as the Open
+  // Graph texts are, since one that does not refuses a push carrying it. Elsewhere the files keep it,
+  // and the push says once that its published pages won't answer those addresses (`appsUntaken`).
+  if (config.app === true) {
+    if (Array.isArray(pageFields) && pageFields.includes('app')) data.app = true
+    else appsUntaken?.push(where ?? 'page.yml')
+  }
   setIf(data, 'layout', config.layout)
   // ⭐ Its Open Graph title and description per language, where the deployment's page takes them
   // (`uwx/open-graph.js`) — out of `seo`, which travels as one object. ⛔ Until 2026-09-26 they rode
@@ -855,6 +863,7 @@ async function folderModePageRecords(ctx, dirPath, orderConfig, isRoot) {
       sourceLocale,
       translations,
       pageFields,
+      appsUntaken: ctx.appsUntaken,
       unlisted: strict ? !strict.has(name) : false,
     })
     const record = withIdentity(data.stable_id || name, data)
@@ -915,6 +924,7 @@ async function walkPagesNested(ctx, dirPath, parentSlugPath, inheritedMode, pare
       sourceLocale,
       translations,
       pageFields,
+      appsUntaken: ctx.appsUntaken,
       unlisted: listed ? !listed.has(f.name) : false,
     })
     // `$id` is the stableId when authored (rename-stable), else the slug (the
@@ -1741,7 +1751,8 @@ export async function siteProjectToDocument(siteRoot, opts = {}) {
 
   // `siteIndex` — the homepage — joins below, once the pages directory's own config is read.
   // …and the keys this deployment's page takes (`siteContent.pageFields`), for its Open Graph texts.
-  const ctx = { siteRoot, sourceLocale, translations, pageFields: opts.pageFields, media: opts.media || null }
+  // …and the app pages it could not send there (`buildPageData`), said once below.
+  const ctx = { siteRoot, sourceLocale, translations, pageFields: opts.pageFields, media: opts.media || null, appsUntaken: [] }
   // The same two directories the pull writes back to — see `siteContentDirs`.
   const { pagesDir: pagesPath, layoutDir } = siteContentDirs(siteRoot, siteYml)
   // The tree a push keys the site's media by (`located-media.js::siteTree`) — its mounts join it below.
@@ -1785,6 +1796,14 @@ export async function siteProjectToDocument(siteRoot, opts = {}) {
   }
   withRoutes(pages, '/')
   rewriteFileLinks(pagesWithRoutes, { siteRoot, warn: (message) => console.warn(`[push] ${message}`) })
+
+  if (ctx.appsUntaken.length > 0) {
+    const list = ctx.appsUntaken.join(', ')
+    console.warn(
+      `[push] ${list}: \`app: true\` stays in your files and is not sent, since this backend doesn't take it yet. ` +
+        'The published site answers the addresses below these pages as not found until it does; `uniweb dev` and a static build answer them now.',
+    )
+  }
 
   // Wrap each section's content into its per-locale form (source doc + target
   // structural maps from locales/{locale}.json, or a free-form body override from

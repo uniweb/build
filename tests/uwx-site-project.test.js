@@ -2196,3 +2196,88 @@ describe('siteInfoToConfig — the authored foundation', () => {
     expect(out.defaultLanguage).toBe('fr')
   })
 })
+
+/**
+ * `app: true` — an app's page, which answers every address below it. The push sends it only to a
+ * deployment whose page Section takes the key (`pageFields`), as the Open Graph texts are, since one
+ * that does not refuses the whole push; a pull writes it back, and removes it only where the
+ * deployment takes it, so a backend that holds none never deletes it from the files.
+ */
+describe('app: an app page crosses the wire where the deployment takes it', () => {
+  const find = (nodes, slug) => {
+    for (const n of nodes || []) {
+      if (n.slug && Object.values(n.slug)[0] === slug) return n
+      const hit = find(n.$children || n.pages, slug)
+      if (hit) return hit
+    }
+    return null
+  }
+  const site = () => {
+    const root = mkdtempSync(join(tmpdir(), 'uwx-app-'))
+    writeFileSync(join(root, 'site.yml'), "name: app-site\nfoundation: '@acme/base'\n")
+    mkdirSync(join(root, 'pages', 'board'), { recursive: true })
+    writeFileSync(join(root, 'pages', 'board', 'page.yml'), 'title: Board\napp: true\n')
+    writeFileSync(join(root, 'pages', 'board', '1-board.md'), '---\ntype: Board\n---\n# The board\n')
+    mkdirSync(join(root, 'pages', 'about'), { recursive: true })
+    writeFileSync(join(root, 'pages', 'about', '1-body.md'), '# About\n')
+    return root
+  }
+
+  it('sends `app` to a deployment that takes it, on the app page only', async () => {
+    const root = site()
+    const doc = await siteProjectToDocument(root, { pageFields: ['title', 'app'] })
+    expect(find(doc.pages, 'board').app).toBe(true)
+    expect(find(doc.pages, 'about').app).toBeUndefined()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('sends no `app` to one that does not take it, and says so once', async () => {
+    const root = site()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const doc = await siteProjectToDocument(root, { pageFields: ['title'] })
+      expect(find(doc.pages, 'board').app).toBeUndefined()
+      const said = warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('app: true'))
+      expect(said).toHaveLength(1)
+      expect(said[0]).toMatch(/pages\/board\/page\.yml/)
+    } finally {
+      warn.mockRestore()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  const pulled = (record) => ({
+    info: { name: { en: 'app-site' }, foundation: '@acme/base' },
+    pages: [{ $id: 'board', slug: { en: 'board' }, mode: 'page', title: { en: 'Board' }, page_sections: [], ...record }],
+  })
+  const readYml = (root) => yaml.load(readFileSync(join(root, 'pages', 'board', 'page.yml'), 'utf8'))
+
+  it('writes `app` back into page.yml on pull', () => {
+    const out = mkdtempSync(join(tmpdir(), 'uwx-app-pull-'))
+    siteContentDocumentToProject({ document: pulled({ app: true }), siteRoot: out, pageFields: ['title', 'app'] })
+    expect(readYml(out).app).toBe(true)
+    rmSync(out, { recursive: true, force: true })
+  })
+
+  it('removes it where the deployment takes it and its record has none — the owner removed it', () => {
+    const out = mkdtempSync(join(tmpdir(), 'uwx-app-pull-'))
+    mkdirSync(join(out, 'pages', 'board'), { recursive: true })
+    writeFileSync(join(out, 'pages', 'board', 'page.yml'), 'title: Board\napp: true\n')
+    siteContentDocumentToProject({ document: pulled({}), siteRoot: out, pageFields: ['title', 'app'] })
+    expect(readYml(out).app).toBeUndefined()
+    expect(readYml(out).title).toBe('Board')
+    rmSync(out, { recursive: true, force: true })
+  })
+
+  it('keeps it from a deployment that does not take it, which holds none to say', () => {
+    const out = mkdtempSync(join(tmpdir(), 'uwx-app-pull-'))
+    mkdirSync(join(out, 'pages', 'board'), { recursive: true })
+    writeFileSync(join(out, 'pages', 'board', 'page.yml'), 'title: Board\napp: true\n')
+    siteContentDocumentToProject({ document: pulled({}), siteRoot: out, pageFields: ['title'] })
+    expect(readYml(out).app).toBe(true)
+    // …and with no list in hand at all.
+    siteContentDocumentToProject({ document: pulled({}), siteRoot: out })
+    expect(readYml(out).app).toBe(true)
+    rmSync(out, { recursive: true, force: true })
+  })
+})

@@ -35,11 +35,18 @@ describe('producer-side lists cannot drift silently', () => {
       src.match(/const PAGE_YML_KEPT_KEYS = new Set\(\[([\s\S]*?)\]\)/)[1]
         .match(/'([^']+)'/g).map((s) => s.slice(1, -1))
     )
+    // …and the keys managed only where the deployment takes them, kept elsewhere
+    // (`PAGE_YML_MANAGED_WITH_APP`): named beside that set too.
+    const conditional = new Set(
+      src.match(/const PAGE_YML_MANAGED_WITH_APP = new Set\(\[([\s\S]*?)\]\)/)[1]
+        .match(/'([^']+)'/g).map((s) => s.slice(1, -1))
+    )
+    expect([...conditional]).toEqual(['app'])
     const body = src.match(/function pageRecordToYml\([\s\S]*?\n}/)[0]
     const emitted = new Set([...body.matchAll(/\by\.([A-Za-z_]+)\s*=/g)].map((m) => m[1]))
 
     expect(emitted.size).toBeGreaterThan(5) // the regex actually found something
-    const unmanaged = [...emitted].filter((k) => !declared.has(k) && !kept.has(k))
+    const unmanaged = [...emitted].filter((k) => !declared.has(k) && !kept.has(k) && !conditional.has(k))
     expect(unmanaged).toEqual([])
     expect([...kept].filter((k) => declared.has(k))).toEqual([]) // one or the other, never both
   })

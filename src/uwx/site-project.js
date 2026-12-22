@@ -759,6 +759,13 @@ const PAGE_YML_MANAGED_KEYS = new Set([
 // backend stays in the file.
 const PAGE_YML_KEPT_KEYS = new Set(['slug'])
 
+// ⭐ `app`, an app's page, is managed only where the deployment's page Section takes the key
+// (`siteContent.pageFields`). A push sends it nowhere else (`uwx/site.js::buildPageData`), so a backend
+// that doesn't take it holds none, and a pull reading that as "removed" would delete it from the files.
+// There it is written when the record holds it and never removed, as `slug` is.
+const PAGE_YML_MANAGED_WITH_APP = new Set([...PAGE_YML_MANAGED_KEYS, 'app'])
+const managedPageKeys = (ctx) => (ctx?.takesApp ? PAGE_YML_MANAGED_WITH_APP : PAGE_YML_MANAGED_KEYS)
+
 // ⭐ A WRITABLE MOUNT'S OWN ROUTE IS SAID IN TWO FILES, layered as the push reads them
 // (`layerMountedFolder`): the mounted folder's config says what its content is, the site's stub how
 // this site presents it, and the stub's wins where both say one. A pull writes each setting the app
@@ -817,13 +824,13 @@ function mountRouteConfig(mount) {
 
 // What of a page's config the app changed, against what the files say (`existing`): each managed or
 // kept key whose value differs, and each managed key the record no longer carries, as `undefined`.
-function changedSettings(existing, next) {
+function changedSettings(existing, next, managed = PAGE_YML_MANAGED_KEYS) {
   const patch = {}
-  for (const key of new Set([...PAGE_YML_MANAGED_KEYS, ...PAGE_YML_KEPT_KEYS, ...Object.keys(next)])) {
+  for (const key of new Set([...managed, ...PAGE_YML_KEPT_KEYS, ...Object.keys(next)])) {
     const was = existing?.[key]
     const now = next[key]
     if (now === undefined) {
-      if (was !== undefined && PAGE_YML_MANAGED_KEYS.has(key)) patch[key] = undefined
+      if (was !== undefined && managed.has(key)) patch[key] = undefined
     } else if (stableJson(was) !== stableJson(now)) patch[key] = now
   }
   return patch
@@ -867,6 +874,7 @@ function pageRecordToYml(record, sectionsArray, sourceLocale, existing = null, {
   if (record.track_sections !== undefined) y.trackSections = record.track_sections
   if (record.redirect !== undefined) y.redirect = record.redirect
   if (record.rewrite !== undefined) y.rewrite = record.rewrite
+  if (record.app !== undefined) y.app = record.app
   if (record.layout !== undefined) y.layout = record.layout
   // Its Open Graph title and description, per language on the wire, back inside `seo`
   // (`uwx/open-graph.js`); their other languages are collected with the page's metadata.
@@ -1177,6 +1185,7 @@ function atomicPageSettings(record, { name, sourceLocale, existing, canon, ctx, 
   for (const key of ATOMIC_PAGE_KEYS) out[key] = yml[key]
   if (existing?.title === undefined && out.title === mdPageImpliedTitle(record, { name, sourceLocale })) out.title = undefined
   if (out.slug === undefined && existing?.slug !== undefined) out.slug = existing.slug
+  if (out.app === undefined && existing?.app !== undefined && !managedPageKeys(ctx).has('app')) out.app = existing.app
   return out
 }
 
@@ -1286,7 +1295,7 @@ function writePagesTree(pages, pagesDir, sourceLocale, report, ctx, routePrefix 
       const existing = config.read()
       const pageSlug = pageSlugToYml(record, canon, existing, sourceLocale, ctx)
       const yml = pageRecordToYml(record, sectionsArray, sourceLocale, existing, { isRoot: true, slug: pageSlug, filesGiveOrder, filesGiveTopOrder, listHides })
-      report.pages.push(...config.write(changedSettings(existing, yml)))
+      report.pages.push(...config.write(changedSettings(existing, yml, managedPageKeys(ctx))))
       // Its pages are the mounted folder's, read in the mode the route gives them.
       const list = { pages: config.read().pages, write: (next) => config.write({ pages: next }) }
       writePagesTree(record.$children || [], mount.dir, sourceLocale, report, ctx, route, list, canon, mount.childMode)
@@ -1316,7 +1325,7 @@ function writePagesTree(pages, pagesDir, sourceLocale, report, ctx, routePrefix 
       writePagesTree(record.$children || [], pageDir, sourceLocale, report, ctx, route, parentOrderList(ymlPath), canon, folderModeOf(pageDir, levelMode))
       continue
     }
-    writeMergedYaml(ymlPath, yml, PAGE_YML_MANAGED_KEYS)
+    writeMergedYaml(ymlPath, yml, managedPageKeys(ctx))
     report.pages.push(ymlPath)
 
     // Its children are read in the mode the build reads its folder in now, its config just written.
@@ -2085,7 +2094,7 @@ function seenPageRoutes(items) {
  *        page at both its routes
  * @returns {{ config: object, collections: object, locales: object, pages: string[], sections: string[], layout: string[], deleted: string[], renamed: object[] }}
  */
-export function siteContentDocumentToProject({ document, siteRoot, backend = null, sourceLocale = documentSourceLocale(document), prune = false, keepAuthoredFoundation = false, scope, dataModel = null, sectionType = DEFAULT_SECTION_TYPE, writableMounts = [], priorItems = null, foundation = null }) {
+export function siteContentDocumentToProject({ document, siteRoot, backend = null, sourceLocale = documentSourceLocale(document), prune = false, keepAuthoredFoundation = false, scope, dataModel = null, sectionType = DEFAULT_SECTION_TYPE, writableMounts = [], priorItems = null, foundation = null, pageFields = null }) {
   // Before anything is written: a pull that would leave content out of the files stops here.
   refuseContentFilesCannotHold(document, sourceLocale)
 
@@ -2127,7 +2136,8 @@ export function siteContentDocumentToProject({ document, siteRoot, backend = nul
   // rename detection, build a fresh one as we project, then persist it. Items not
   // re-projected (deleted) drop out naturally. `collector` rides along to capture
   // localized scalars during the page walk.
-  const ctx = { siteRoot, oldIndex: readPullIndex(siteRoot), newIndex: {}, report, collector, sourceLocale, sectionFiles: new Map(), dataModel, sectionType, media: mediaKeys.size ? { siteRoot, keys: mediaKeys } : null }
+  // `takesApp`: the deployment's page Section takes `app` (`managedPageKeys`).
+  const ctx = { siteRoot, oldIndex: readPullIndex(siteRoot), newIndex: {}, report, collector, sourceLocale, sectionFiles: new Map(), dataModel, sectionType, media: mediaKeys.size ? { siteRoot, keys: mediaKeys } : null, takesApp: Array.isArray(pageFields) && pageFields.includes('app') }
   ctx.sameFile = sameStoredFile(assetMap, { siteRoot, tree: () => ctx.media?.tree ?? [] })
   // Where the site keeps its localized URLs — `site.yml`'s map, when it has one (`pageSlugToYml`).
   const siteMap = readAuthoredYaml(join(siteRoot, 'site.yml'))?.i18n?.routeTranslations

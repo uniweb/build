@@ -17,6 +17,7 @@ import { siteProjectToDocument, siteContentDocumentToProject } from '../src/uwx/
 import { buildRouteOf } from '../src/uwx/site.js'
 import { collectSiteContent } from '../src/site/content-collector.js'
 import { warnPageKeysNamingParams, ATOMIC_PAGE_KEYS } from '../src/site/page-settings.js'
+import { noteAppPage } from '../src/site/app-pages.js'
 import { isSectionKey } from '@uniweb/schemas/section'
 
 let ROOT
@@ -297,5 +298,66 @@ describe('a param named like a section key comes back under `props:`', () => {
     pageAt(doc, '/').page_sections[0].params = { type: 'wide' }
     siteContentDocumentToProject({ document: doc, siteRoot: siteDir(), prune: true })
     expect(read('site/pages/home/hero.md')).toBe('---\ntype: Hero\nprops:\n  type: wide\n---\n\n# Welcome\n')
+  })
+})
+
+describe('⭐ `app: true` — an app\'s page — reaches the page, from a page.yml or an atomic page', () => {
+  it('a page.yml\'s, and the page\'s only: never a section param, never on another page', async () => {
+    w('site/site.yml', 'name: S\nfoundation: "@acme/base@1.0.0"\nindex: home\n')
+    w('site/pages/home/page.yml', 'title: Home\n')
+    w('site/pages/home/hero.md', '# Welcome\n')
+    w('site/pages/board/page.yml', 'title: Board\napp: true\n')
+    w('site/pages/board/board.md', '---\ntype: Board\n---\n\n# The board\n')
+    const board = await builtPage('/board')
+    expect(board.app).toBe(true)
+    expect(board.sections[0].params?.app).toBeUndefined()
+    expect((await builtPage('/home'))?.app ?? (await builtPage('/'))?.app).toBeUndefined()
+  })
+
+  it('an atomic page\'s frontmatter: the page and the app\'s one section, in one file', async () => {
+    w('site/site.yml', 'name: S\nfoundation: "@acme/base@1.0.0"\nindex: home\n')
+    w('site/pages/home/page.yml', 'title: Home\n')
+    w('site/pages/home/hero.md', '# Welcome\n')
+    w('site/pages/club/folder.yml', 'title: Club\n')
+    w('site/pages/club/members.md', '---\ntype: Members\napp: true\n---\n\n# Members\n')
+    const members = await builtPage('/club/members')
+    expect(members?.app).toBe(true)
+    expect(members.sections[0].params?.app).toBeUndefined()
+    expect(ATOMIC_PAGE_KEYS).toContain('app')
+  })
+
+  it('only `true` says so', async () => {
+    w('site/site.yml', 'name: S\nfoundation: "@acme/base@1.0.0"\nindex: home\n')
+    w('site/pages/home/page.yml', 'title: Home\n')
+    w('site/pages/home/hero.md', '# Welcome\n')
+    w('site/pages/board/page.yml', 'title: Board\napp: yes please\n')
+    w('site/pages/board/board.md', '# The board\n')
+    expect((await builtPage('/board')).app).toBeUndefined()
+  })
+})
+
+describe('noteAppPage — an app on a page that does not answer below it, and the converse', () => {
+  const TYPES = { Board: { app: true }, Text: {} }
+  const said = (page) => {
+    const out = []
+    noteAppPage(page, TYPES, (m) => out.push(m))
+    return out
+  }
+
+  it('an app type on a page without `app: true`', () => {
+    expect(said({ sections: [{ type: 'Board' }] })[0]).toMatch(/`Board` is an app .* Add `app: true` to the page's settings/)
+  })
+
+  it('a page saying `app: true` with no app on it', () => {
+    expect(said({ app: true, sections: [{ type: 'Text' }] })[0]).toMatch(/none of its sections is an app/)
+  })
+
+  it('CONTROL — the two agree, the foundation is not at hand, or a type is unknown: nothing', () => {
+    expect(said({ app: true, sections: [{ type: 'Board' }] })).toEqual([])
+    expect(said({ sections: [{ type: 'Text' }] })).toEqual([])
+    expect(said({ app: true, sections: [{ type: 'Mystery' }] })).toEqual([])
+    const out = []
+    noteAppPage({ sections: [{ type: 'Board' }] }, null, (m) => out.push(m))
+    expect(out).toEqual([])
   })
 })
