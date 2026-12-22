@@ -23,7 +23,7 @@ import { canonicalJson } from '../uwx/same-content.js'
 import { workspacePackages } from '../workspace-patterns.js'
 import { workspaceRootOf } from '../site/workspace-extension.js'
 import { classifyPackage, isSchemasPackage } from '../utils/classify-package.js'
-import { librariesOf } from './libraries.js'
+import { installedPackagesOf, librariesOf } from './libraries.js'
 import { MAPPINGS_DIR, ownMappingFiles } from './mappings.js'
 import { COMPUTE_DIR, ownComputeFiles } from './compute.js'
 
@@ -180,6 +180,36 @@ function packageDirOf(dir) {
  */
 export async function workspaceTypeFiles(ref, fromDir) {
   return workspaceDeclarationFiles(ref, fromDir, 'schemas', ownSchemaFiles)
+}
+
+/**
+ * ⭐ A TYPE AN INSTALLED PACKAGE DEFINES, one file of its `schemas/`: an org's `@acme/schemas` from npm,
+ * or a library published with types of its own, which gives its scope in its `package.json` as a local
+ * library does (`uniweb.scope`). It is what `uniweb register` reads in the package, so a foundation's
+ * build reads the definition its organization registered. ⛔ Never what `register` in the foundation
+ * sends: that asks `workspaceTypeFiles`, which finds only the packages being worked on here.
+ *
+ * What the foundation and its libraries depend on comes first, then what those bring with them, so a
+ * library may keep its types in a package beside it that the foundation never names.
+ *
+ * @param {string} ref - `@scope/name`
+ * @param {string} fromDir - the foundation (its source folder) or site asking
+ * @returns {Promise<string[]>} the files that define it, each once; the caller refuses more than one
+ */
+export async function installedTypeFiles(ref, fromDir) {
+  const m = /^(@[^/]+)\/(.+)$/.exec(ref || '')
+  const asking = m && packageDirOf(fromDir)
+  if (!asking) return []
+  const [, scope, name] = m
+  for (const deep of [false, true]) {
+    const files = []
+    for (const { dir } of installedPackagesOf(asking, { deep })) {
+      if ((await cachedTypeScope(dir, 'schemas')) !== scope || !isSchemasPackage(dir)) continue
+      files.push(...ownSchemaFiles(dir).filter((own) => own.name === name).map((own) => own.file))
+    }
+    if (files.length) return files
+  }
+  return []
 }
 
 /**

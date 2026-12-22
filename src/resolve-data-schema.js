@@ -15,9 +15,11 @@
  *                      library this foundation bundles, whose name or `uniweb.scope`
  *                      gives the scope and that defines `name` (a foundation's own
  *                      `schemas/`, or a schemas package), with nothing configured;
- *                      else that org's installed `@org/schemas` package. Either way
- *                      shared across foundations locally, no backend. (The org
- *                      becomes a real registry scope at publish time.)
+ *                      else a package of that scope installed for it that does, in
+ *                      its `schemas/`; else what the entry of that org's installed
+ *                      `@org/schemas` package exports. Either way shared across
+ *                      foundations locally, no backend. (The org becomes a real
+ *                      registry scope at publish time.)
  *   '@uniweb/name'   → reserved: the platform system namespace, not a data
  *                      schema source (rejected, with a pointer to '@std').
  *
@@ -26,8 +28,8 @@
  * bare folder anywhere on disk — no package, no install. It may also override a
  * SINGLE schema to an exact file ('@org/name' → a file), which wins over the
  * scope directory for that one name. Both take precedence over the workspace and
- * the '@org/schemas' package (file over directory over workspace over package); see
- * `loadSchemaAliases` and `workspaceTypeFiles`.
+ * an installed package (file over directory over workspace over package); see
+ * `loadSchemaAliases`, `workspaceTypeFiles` and `installedTypeFiles`.
  *
  * The authoring format itself — the type vocabulary and the normalization of its
  * friendly aliases to canonical kinds — lives in `@uniweb/schemas/format`, and is
@@ -39,7 +41,8 @@
  * disk: finding a ref's file, alias routing, and closing the resolution graph.
  */
 
-import { workspaceTypeFiles } from './foundation/shared-types.js'
+import { foundAt } from './foundation/libraries.js'
+import { installedTypeFiles, workspaceTypeFiles } from './foundation/shared-types.js'
 import { readFile } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve, isAbsolute, extname, basename } from 'node:path'
@@ -311,23 +314,35 @@ export async function resolveSchemaRef(ref, { srcDir, aliases }) {
   }
   if (inWorkspace.length === 1) return normalizeNamedSchema(await loadSchemaFile(inWorkspace[0]), ref)
 
-  // Every other scope is an org namespace: '@org/name' resolves `name` from that
-  // org's '@org/schemas' package (the standards live under '@std', which ships in
-  // '@uniweb/schemas'). Resolved from the foundation's node_modules, so a
-  // workspace package shared across foundations works locally with no backend.
+  // Every other scope is an org namespace, and an installed package of that org's defines `name`: in
+  // its `schemas/`, or for '@org/schemas' in what its entry exports (the standards live under '@std',
+  // which ships in '@uniweb/schemas'). Resolved from the foundation's node_modules, so each foundation
+  // can pin its own version, and a shared package needs no backend.
   const pkg = packageForScope(scope)
-  if (pkg !== SCOPE_PACKAGE.std && !isScopePackageInstalled(scope, srcDir)) {
-    throw Object.assign(
-      new Error(
-        `Data schema '${ref}' is defined nowhere this foundation can read: no package of its workspace, ` +
-          `and no library it bundles, whose name gives the scope '@${scope}' defines '${name}', and '${pkg}' ` +
-          `is not installed. Keep it in the schemas/ of a library the foundation depends on, whose ` +
-          `package.json gives "uniweb": { "scope": "@${scope}" }; name the foundation that defines it ` +
-          `'@${scope}/<name>' in its main.js; route the type with schemas.config.js ` +
-          `('@${scope}/${name}': '<its file>'); or add '${pkg}' to the foundation's devDependencies.`
-      ),
-      { code: SCHEMA_NOT_FOUND }
-    )
+  if (pkg !== SCOPE_PACKAGE.std) {
+    const installed = await installedTypeFiles(`@${scope}/${name}`, srcDir)
+    if (installed.length > 1) {
+      throw new Error(
+        `Data schema '${ref}' is defined by ${installed.length} packages installed for this foundation: ` +
+          `${installed.join(', ')}. A type has one definition: say which file is this one's with ` +
+          `schemas.config.js ('@${scope}/${name}': '<its file>').`
+      )
+    }
+    if (installed.length === 1) return normalizeNamedSchema(await loadSchemaFile(installed[0]), ref)
+    if (!isScopePackageInstalled(scope, srcDir)) {
+      throw Object.assign(
+        new Error(
+          `Data schema '${ref}' is defined nowhere this foundation can read: no package of its workspace, ` +
+            `no library it bundles and no package it depends on, of the scope '@${scope}', defines ` +
+            `'${name}'${foundAt(srcDir, pkg) ? '' : `, and '${pkg}' is not installed`}. Keep it in the ` +
+            `schemas/ of a library the foundation depends on, whose package.json gives ` +
+            `"uniweb": { "scope": "@${scope}" }; name the foundation that defines it ` +
+            `'@${scope}/<name>' in its main.js; route the type with schemas.config.js ` +
+            `('@${scope}/${name}': '<its file>'); or add '${pkg}' to the foundation's devDependencies.`
+        ),
+        { code: SCHEMA_NOT_FOUND }
+      )
+    }
   }
   const schema = await resolveScopedSchema(pkg, name, srcDir)
   if (!schema) {

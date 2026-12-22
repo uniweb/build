@@ -43,8 +43,8 @@ function readPackage(dir) {
   }
 }
 
-/** Where Node finds `name` from `fromDir`: the first `node_modules/<name>` up the folders. */
-function foundAt(fromDir, name) {
+/** Where Node finds `name` from `fromDir`: the first `node_modules/<name>` up the folders, or null. */
+export function foundAt(fromDir, name) {
   for (let dir = fromDir; ; dir = dirname(dir)) {
     const at = join(dir, 'node_modules', name)
     if (existsSync(join(at, 'package.json'))) return at
@@ -114,19 +114,23 @@ export function librariesOf(packageDir) {
  * ⚖️ Every such package, not only libraries: nothing in a package says it is one, so each caller asks
  * what it needs of it.
  *
+ * With `deep`, the packages those depend on too, all the way down: about 180 for a foundation of ours,
+ * found in 15 ms (2026-12-22).
+ *
  * @param {string} packageDir - a foundation, or a workspace's root
+ * @param {{ deep?: boolean }} [options]
  * @returns {Array<{ name: string, dir: string, at: string, from: string }>} each once: the name it is
  *   depended on by, its real folder, the `node_modules` path Node finds it at, and the real folder of
  *   the package that depends on it, the foundation's own first
  */
-export function installedPackagesOf(packageDir) {
+export function installedPackagesOf(packageDir, { deep = false } = {}) {
   const start = real(packageDir) ?? resolve(packageDir)
   const found = new Map()
-  const visit = (dir, fields) => {
+  const visit = (dir, fields, isLocal = libraryDir) => {
     const pkg = readPackage(dir)
     for (const field of fields) {
       for (const [name, spec] of Object.entries(pkg?.[field] ?? {})) {
-        if (typeof spec !== 'string' || EXTERNAL.has(name) || libraryDir(dir, name, spec)) continue
+        if (typeof spec !== 'string' || EXTERNAL.has(name) || isLocal(dir, name, spec)) continue
         const at = foundAt(dir, name)
         const folder = at && real(at)
         if (folder && !found.has(folder)) found.set(folder, { name, dir: folder, at, from: dir })
@@ -135,6 +139,10 @@ export function installedPackagesOf(packageDir) {
   }
   visit(start, FOUNDATION_FIELDS)
   for (const lib of librariesOf(start)) visit(lib.dir, LIBRARY_FIELDS)
+  // What an installed package depends on is installed too, so nothing is asked of its spec: npm puts the
+  // two side by side, where one would read as a local folder beside the other. The map grows as it is
+  // read, each package added once.
+  if (deep) for (const { dir } of found.values()) visit(dir, LIBRARY_FIELDS, () => false)
   return [...found.values()]
 }
 

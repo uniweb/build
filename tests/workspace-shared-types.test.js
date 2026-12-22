@@ -12,7 +12,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, realpathSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveSchemaRef, buildDataSchemaMap, SCHEMA_NOT_FOUND } from '../src/resolve-data-schema.js'
-import { workspaceTypeFiles } from '../src/foundation/shared-types.js'
+import { installedTypeFiles, workspaceTypeFiles } from '../src/foundation/shared-types.js'
 
 let ROOT
 const w = (rel, body) => {
@@ -83,7 +83,7 @@ describe('a type another foundation of the workspace defines', () => {
     const press = foundation('press', '@acme/press')
     const error = await resolveSchemaRef('@acme/member', { srcDir: press, aliases: {} }).catch((e) => e)
     expect(error.code).toBe(SCHEMA_NOT_FOUND)
-    expect(error.message).toMatch(/no package of its workspace, and no library it bundles, whose name gives the scope '@acme' defines 'member'/)
+    expect(error.message).toMatch(/no package of its workspace, no library it bundles and no package it depends on, of the scope '@acme', defines 'member'/)
     expect(error.message).toMatch(/"uniweb": \{ "scope": "@acme" \}/)
     expect(error.message).toMatch(/schemas\.config\.js/)
   })
@@ -180,5 +180,84 @@ describe('a type a library the foundation bundles defines', () => {
     expect(failures).toEqual([])
     expect(Object.keys(schemas)).toContain('@acme/plan')
     expect(dir).toBe(join(ROOT, 'project/classic'))
+  })
+})
+
+/**
+ * ⭐ A type an installed package defines is read from its `schemas/`: an `@acme/schemas` from npm, in the
+ * form our guide shows one, or a library published with types of its own.
+ * ⛔ Until 2026-12-22 only an entry exporting `getSchema()` was read, so one holding `schemas/*.yml`
+ * alone, which is what `uniweb register` reads in it, was said not to be installed.
+ */
+describe('a type an installed package defines', () => {
+  const PLAN = 'name: plan\nfields:\n  title: { type: string }\n'
+  const OTHER_PLAN = 'name: plan\nfields:\n  price: { type: number }\n'
+  const at = (name) => `node_modules/.pnpm/${name.replace('/', '+')}@1.0.0/node_modules/${name}`
+  /** `name` installed as pnpm does: in its store, linked from each package of `into` that depends on it. */
+  const install = (name, { json = {}, files = {}, into = ['classic'] }) => {
+    w(`${at(name)}/package.json`, { name, version: '1.0.0', type: 'module', ...json })
+    for (const [file, body] of Object.entries(files)) w(`${at(name)}/${file}`, body)
+    for (const from of into) {
+      const link = from === 'classic' ? join(ROOT, 'classic/node_modules', name) : join(ROOT, at(from).slice(0, -from.length), name)
+      mkdirSync(join(link, '..'), { recursive: true })
+      symlinkSync(join(ROOT, at(name)), link, 'dir')
+    }
+  }
+  const classic = (dependencies) => {
+    w('pnpm-workspace.yaml', 'packages:\n  - classic\n')
+    foundation('classic', '@shop/classic')
+    w('classic/package.json', { name: 'classic', main: './_entry.generated.js', dependencies })
+    return join(ROOT, 'classic')
+  }
+  const fieldsOf = async (dir) => Object.keys((await resolveSchemaRef('@acme/plan', { srcDir: dir, aliases: {} })).fields)
+
+  it('⭐ an `@acme/schemas` holding its schemas/ folder alone', async () => {
+    const dir = classic({ '@acme/schemas': '^1.0.0' })
+    install('@acme/schemas', { files: { 'schemas/plan.yml': PLAN } })
+    expect(await fieldsOf(dir)).toEqual(['title'])
+  })
+
+  it('⭐ a library, whose package.json gives the scope; and nothing says it is the workspace\'s to register', async () => {
+    const dir = classic({ '@acme/sections': '^1.0.0' })
+    install('@acme/sections', { json: { uniweb: { scope: '@acme' }, exports: { './sections/*': './sections/*' } }, files: { 'schemas/plan.yml': PLAN } })
+    expect(await fieldsOf(dir)).toEqual(['title'])
+    expect(await workspaceTypeFiles('@acme/plan', dir)).toEqual([])
+  })
+
+  it('a package that library depends on, which the foundation cannot reach by name', async () => {
+    const dir = classic({ '@acme/sections': '^1.0.0' })
+    install('@acme/sections', { json: { dependencies: { '@acme/schemas': '^1.0.0' } } })
+    install('@acme/schemas', { files: { 'schemas/plan.yml': PLAN }, into: ['@acme/sections'] })
+    expect(await fieldsOf(dir)).toEqual(['title'])
+  })
+
+  it('its folder comes before its entry, as `uniweb register` reads it, and a workspace\'s definition before both', async () => {
+    const dir = classic({ '@acme/schemas': '^1.0.0' })
+    install('@acme/schemas', { files: { 'schemas/plan.yml': PLAN, 'index.js': `export const schemas = { plan: { name: 'plan', fields: { old: { type: 'string' } } }, extra: { name: 'extra', fields: { a: { type: 'string' } } } }\n` } })
+    expect(await fieldsOf(dir)).toEqual(['title'])
+    // CONTROL: one only its entry exports is still read from there.
+    expect(Object.keys((await resolveSchemaRef('@acme/extra', { srcDir: dir, aliases: {} })).fields)).toEqual(['a'])
+    w('pnpm-workspace.yaml', 'packages:\n  - classic\n  - hub\n')
+    foundation('hub', '@acme/hub', { 'plan.yml': OTHER_PLAN })
+    expect(await fieldsOf(dir)).toEqual(['price'])
+  })
+
+  it('two that define it are refused, naming both and the route that settles it', async () => {
+    const dir = classic({ '@acme/schemas': '^1.0.0', '@acme/sections': '^1.0.0' })
+    install('@acme/schemas', { files: { 'schemas/plan.yml': PLAN } })
+    install('@acme/sections', { json: { uniweb: { scope: '@acme' } }, files: { 'schemas/plan.yml': OTHER_PLAN } })
+    const error = await resolveSchemaRef('@acme/plan', { srcDir: dir, aliases: {} }).catch((e) => e)
+    expect(error.message).toMatch(/defined by 2 packages installed for this foundation: .*schemas.*sections/)
+    expect(error.message).toMatch(/schemas\.config\.js \('@acme\/plan': '<its file>'\)/)
+  })
+
+  it('CONTROL: not one of another scope, nor a draft, and the refusal claims nothing about what is installed', async () => {
+    const dir = classic({ '@acme/schemas': '^1.0.0', other: '^1.0.0' })
+    install('@acme/schemas', { files: { 'schemas/_plan.yml': PLAN } })
+    install('other', { json: { uniweb: { scope: '@zeta' } }, files: { 'schemas/plan.yml': PLAN } })
+    expect(await installedTypeFiles('@acme/plan', dir)).toEqual([])
+    const error = await resolveSchemaRef('@acme/plan', { srcDir: dir, aliases: {} }).catch((e) => e)
+    expect(error.code).toBe(SCHEMA_NOT_FOUND)
+    expect(error.message).not.toMatch(/not installed/)
   })
 })

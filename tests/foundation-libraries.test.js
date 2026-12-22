@@ -228,4 +228,45 @@ describe('a package installed from a release', () => {
     installed(ws, classic, 'react')
     expect(installedPackagesOf(classic)).toEqual([])
   })
+
+  test('⭐ deep: what those depend on too, each once, as pnpm lays them out', () => {
+    const ws = workspace()
+    const store = (name, json = {}) => pkg(join(ws, 'node_modules', '.pnpm', `${name}@1.0.0`, 'node_modules', name), { name, ...json })
+    const classic = pkg(join(ws, 'classic'), { dependencies: { sections: '^1.0.0' } })
+    const sections = store('sections', { dependencies: { charts: '^1.0.0', react: '^19.0.0' }, optionalDependencies: { fast: '^1.0.0' }, devDependencies: { tool: '^1.0.0' } })
+    const charts = store('charts', { dependencies: { scale: '^1.0.0' } })
+    const scale = store('scale', { dependencies: { charts: '^1.0.0' } }) // each needs the other
+    link(classic, 'sections', sections)
+    // pnpm links what a package depends on beside it, in its folder of the store
+    const beside = (dir, name, target) => symlinkSync(target, join(dirname(dir), name), 'dir')
+    beside(sections, 'charts', charts)
+    beside(sections, 'tool', store('tool'))
+    beside(sections, 'react', store('react'))
+    beside(charts, 'scale', scale)
+    beside(scale, 'charts', charts)
+    expect(installedPackagesOf(classic, { deep: true })).toEqual([
+      { name: 'sections', dir: sections, at: join(classic, 'node_modules', 'sections'), from: classic },
+      { name: 'charts', dir: charts, at: join(dirname(sections), 'charts'), from: sections },
+      { name: 'scale', dir: scale, at: join(dirname(charts), 'scale'), from: charts }
+    ])
+    expect(names(installedPackagesOf(classic))).toEqual(['sections'])
+  })
+
+  test('deep: as npm lays them out, hoisted beside each other, one kept inside another at its own version', () => {
+    const ws = workspace()
+    const at = (path, json) => pkg(join(ws, 'node_modules', path), json)
+    const ui = pkg(join(ws, 'ui'), { name: 'ui', dependencies: { charts: '^1.0.0' } })
+    const classic = pkg(join(ws, 'classic'), { dependencies: { ui: 'file:../ui', sections: '^1.0.0' } })
+    link(ws, 'ui', ui)
+    at('sections', { name: 'sections', dependencies: { scale: '^1.0.0' } })
+    at('charts', { name: 'charts', dependencies: { scale: '^2.0.0' } })
+    at('scale', { name: 'scale', version: '1.0.0' })
+    at('charts/node_modules/scale', { name: 'scale', version: '2.0.0' })
+    expect(installedPackagesOf(classic, { deep: true }).map(({ at: path }) => path.slice(join(ws, 'node_modules').length + 1))).toEqual([
+      'sections',
+      'charts',
+      'scale',
+      'charts/node_modules/scale'
+    ])
+  })
 })
