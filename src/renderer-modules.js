@@ -8,7 +8,8 @@
  * rendered in the browser. A foundation that installs no `@uniweb/core` did not load at all.
  *
  * So, while a build renders, those imports are answered from the renderer's place, for the modules of the
- * directories it names.
+ * directories it names. `react` is the one a host's isolate answers with too, whose `lazy` components the
+ * browser draws (`@uniweb/runtime`'s `foundation-react.js`).
  */
 import module, { createRequire } from 'node:module'
 import { realpathSync } from 'node:fs'
@@ -25,11 +26,13 @@ export function rendererModules() {
   // From Node 22.15. Before it, each import is answered from its own file's place.
   if (!module.registerHooks) return { share() {}, end() {} }
   const renderer = pathToFileURL(createRequire(import.meta.url).resolve('@uniweb/runtime/ssr')).href
+  const foundationReact = new URL('../src/foundation-react.js', renderer).href
   const dirs = []
   const hooks = module.registerHooks({
     resolve(specifier, context, next) {
       const shared = SHARED.has(specifier) && dirs.some((dir) => context.parentURL?.startsWith(dir))
-      return next(specifier, shared ? { ...context, parentURL: renderer } : context)
+      if (!shared) return next(specifier, context)
+      return next(specifier === 'react' ? foundationReact : specifier, { ...context, parentURL: renderer })
     },
   })
   return {

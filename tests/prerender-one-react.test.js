@@ -38,8 +38,20 @@ export const ${type} = () => {
 }
 `
 
+// One whose section loads its app with `lazy`, from a module of its own.
+const LAZY_ENTRY = `
+import { createElement, lazy, Suspense } from 'react'
+const App = lazy(() => import('./app.js'))
+export default { meta: { Members: {} } }
+export const Members = () => createElement(Suspense, { fallback: createElement('p', null, 'loading') }, createElement(App))
+`
+const LAZY_APP = `
+import { createElement } from 'react'
+export default () => createElement('p', null, 'the app')
+`
+
 /** A site, and beside it a foundation that installed its own copy of React, and of core unless told otherwise. */
-function project({ extension = false, core = true } = {}) {
+function project({ extension = false, core = true, lazyApp = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'prerender-one-react-'))
   roots.push(root)
   const write = (rel, body) => {
@@ -52,10 +64,13 @@ function project({ extension = false, core = true } = {}) {
   write('site/dist/site-content.json', {
     config: { name: 'T', defaultLanguage: 'en', ...(extension ? { extensions: ['/effects/entry.js'] } : {}) },
     theme: {},
-    pages: [{ route: '/', id: 'home', title: 'Home', isIndex: true, sections: [section('Counts'), ...(extension ? [section('Glows')] : [])] }]
+    pages: lazyApp
+      ? ['/', '/a', '/b'].map((route) => ({ route, id: route, title: route, isIndex: route === '/', sections: [section('Members')] }))
+      : [{ route: '/', id: 'home', title: 'Home', isIndex: true, sections: [section('Counts'), ...(extension ? [section('Glows')] : [])] }]
   })
   write('elsewhere/foundation/package.json', { name: 'f', type: 'module' })
-  write('elsewhere/foundation/dist/entry.js', entry('Counts', 'Counted to'))
+  write('elsewhere/foundation/dist/entry.js', lazyApp ? LAZY_ENTRY : entry('Counts', 'Counted to'))
+  if (lazyApp) write('elsewhere/foundation/dist/app.js', LAZY_APP)
   own('elsewhere/foundation')
   if (core) {
     mkdirSync(join(root, 'elsewhere/foundation/node_modules/@uniweb'))
@@ -96,6 +111,20 @@ describe.skipIf(!module.registerHooks)('a foundation with a React of its own', (
     expect(skipped).toEqual([])
     expect(html).toContain('Counted to 3')
     expect(html).toContain('Glowed for 3')
+  })
+
+  // ⛔ Until 2026-12-22 the first page drawn held the fallback, with this machine's paths in a note of
+  // React's, and every page after it the app, which the browser then replaced with the fallback.
+  it('⭐ every page holds the fallback of a component loaded with lazy, whichever was drawn first', async () => {
+    const root = project({ lazyApp: true })
+    const { skipped } = await rendered(root)
+    expect(skipped).toEqual([])
+    for (const page of ['', 'a/', 'b/']) {
+      const html = readFileSync(join(root, `site/dist/${page}index.html`), 'utf8')
+      expect(html, page).toContain('<!--$!--><p>loading</p><!--/$-->')
+      expect(html, page).not.toContain('the app')
+      expect(html, page).not.toContain('file://')
+    }
   })
 
   it('CONTROL — the process is left as it was: what is imported after a build is answered from its own place', async () => {
