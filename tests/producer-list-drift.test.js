@@ -36,12 +36,12 @@ describe('producer-side lists cannot drift silently', () => {
         .match(/'([^']+)'/g).map((s) => s.slice(1, -1))
     )
     // …and the keys managed only where the deployment takes them, kept elsewhere
-    // (`PAGE_YML_MANAGED_WITH_APP`): named beside that set too.
+    // (`PAGE_YML_MANAGED_WITH_SUBROUTES`): named beside that set too.
     const conditional = new Set(
-      src.match(/const PAGE_YML_MANAGED_WITH_APP = new Set\(\[([\s\S]*?)\]\)/)[1]
+      src.match(/const PAGE_YML_MANAGED_WITH_SUBROUTES = new Set\(\[([\s\S]*?)\]\)/)[1]
         .match(/'([^']+)'/g).map((s) => s.slice(1, -1))
     )
-    expect([...conditional]).toEqual(['app'])
+    expect([...conditional]).toEqual(['subroutes'])
     const body = src.match(/function pageRecordToYml\([\s\S]*?\n}/)[0]
     const emitted = new Set([...body.matchAll(/\by\.([A-Za-z_]+)\s*=/g)].map((m) => m[1]))
 

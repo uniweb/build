@@ -36,8 +36,9 @@ export const ATOMIC_PAGE_KEYS = Object.freeze([
   'seo',
   'knowledge',
   'trackSections',
-  // An app's page is often one file: the page and the app's section, `type: Board` beside `app: true`.
-  'app',
+  // A page that owns the path below it is often one file: the page and the section that reads it,
+  // `type: Board` beside `subroutes: true`.
+  'subroutes',
 ])
 
 const KEYS = new Set(ATOMIC_PAGE_KEYS)

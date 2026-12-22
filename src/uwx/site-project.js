@@ -759,12 +759,13 @@ const PAGE_YML_MANAGED_KEYS = new Set([
 // backend stays in the file.
 const PAGE_YML_KEPT_KEYS = new Set(['slug'])
 
-// ⭐ `app`, an app's page, is managed only where the deployment's page Section takes the key
-// (`siteContent.pageFields`). A push sends it nowhere else (`uwx/site.js::buildPageData`), so a backend
-// that doesn't take it holds none, and a pull reading that as "removed" would delete it from the files.
-// There it is written when the record holds it and never removed, as `slug` is.
-const PAGE_YML_MANAGED_WITH_APP = new Set([...PAGE_YML_MANAGED_KEYS, 'app'])
-const managedPageKeys = (ctx) => (ctx?.takesApp ? PAGE_YML_MANAGED_WITH_APP : PAGE_YML_MANAGED_KEYS)
+// ⭐ `subroutes`, a page that owns the path below it, is managed only where the deployment's page
+// Section takes the key (`siteContent.pageFields`). A push sends it nowhere else
+// (`uwx/site.js::buildPageData`), so a backend that doesn't take it holds none, and a pull reading that
+// as "removed" would delete it from the files. There it is written when the record holds it and never
+// removed, as `slug` is.
+const PAGE_YML_MANAGED_WITH_SUBROUTES = new Set([...PAGE_YML_MANAGED_KEYS, 'subroutes'])
+const managedPageKeys = (ctx) => (ctx?.takesSubroutes ? PAGE_YML_MANAGED_WITH_SUBROUTES : PAGE_YML_MANAGED_KEYS)
 
 // ⭐ A WRITABLE MOUNT'S OWN ROUTE IS SAID IN TWO FILES, layered as the push reads them
 // (`layerMountedFolder`): the mounted folder's config says what its content is, the site's stub how
@@ -874,7 +875,7 @@ function pageRecordToYml(record, sectionsArray, sourceLocale, existing = null, {
   if (record.track_sections !== undefined) y.trackSections = record.track_sections
   if (record.redirect !== undefined) y.redirect = record.redirect
   if (record.rewrite !== undefined) y.rewrite = record.rewrite
-  if (record.app !== undefined) y.app = record.app
+  if (record.subroutes !== undefined) y.subroutes = record.subroutes
   if (record.layout !== undefined) y.layout = record.layout
   // Its Open Graph title and description, per language on the wire, back inside `seo`
   // (`uwx/open-graph.js`); their other languages are collected with the page's metadata.
@@ -1185,7 +1186,7 @@ function atomicPageSettings(record, { name, sourceLocale, existing, canon, ctx, 
   for (const key of ATOMIC_PAGE_KEYS) out[key] = yml[key]
   if (existing?.title === undefined && out.title === mdPageImpliedTitle(record, { name, sourceLocale })) out.title = undefined
   if (out.slug === undefined && existing?.slug !== undefined) out.slug = existing.slug
-  if (out.app === undefined && existing?.app !== undefined && !managedPageKeys(ctx).has('app')) out.app = existing.app
+  if (out.subroutes === undefined && existing?.subroutes !== undefined && !managedPageKeys(ctx).has('subroutes')) out.subroutes = existing.subroutes
   return out
 }
 
@@ -2136,8 +2137,8 @@ export function siteContentDocumentToProject({ document, siteRoot, backend = nul
   // rename detection, build a fresh one as we project, then persist it. Items not
   // re-projected (deleted) drop out naturally. `collector` rides along to capture
   // localized scalars during the page walk.
-  // `takesApp`: the deployment's page Section takes `app` (`managedPageKeys`).
-  const ctx = { siteRoot, oldIndex: readPullIndex(siteRoot), newIndex: {}, report, collector, sourceLocale, sectionFiles: new Map(), dataModel, sectionType, media: mediaKeys.size ? { siteRoot, keys: mediaKeys } : null, takesApp: Array.isArray(pageFields) && pageFields.includes('app') }
+  // `takesSubroutes`: the deployment's page Section takes `subroutes` (`managedPageKeys`).
+  const ctx = { siteRoot, oldIndex: readPullIndex(siteRoot), newIndex: {}, report, collector, sourceLocale, sectionFiles: new Map(), dataModel, sectionType, media: mediaKeys.size ? { siteRoot, keys: mediaKeys } : null, takesSubroutes: Array.isArray(pageFields) && pageFields.includes('subroutes') }
   ctx.sameFile = sameStoredFile(assetMap, { siteRoot, tree: () => ctx.media?.tree ?? [] })
   // Where the site keeps its localized URLs — `site.yml`'s map, when it has one (`pageSlugToYml`).
   const siteMap = readAuthoredYaml(join(siteRoot, 'site.yml'))?.i18n?.routeTranslations

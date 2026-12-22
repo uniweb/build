@@ -56,7 +56,7 @@ import { refuseUnreadableAddress } from './site-address.js'
 import { warnOutsideVocabulary } from './vocabulary-warnings.js'
 import { warnPlacementsNotOffered } from './placement-warnings.js'
 import { extensionSectionTypes, noteUnknownSectionType } from './unknown-section-type.js'
-import { noteAppPage } from './app-pages.js'
+import { noteSubroutes } from './subroute-pages.js'
 import { atomicPageConfig, isAtomicPageKey, warnPageKeysNamingParams } from './page-settings.js'
 import { noteParamsNamedForContent } from './params-named-for-content.js'
 import { markdownToProseMirror } from '@uniweb/content-reader'
@@ -996,9 +996,10 @@ function pageSettingFields(config, title) {
     // would re-create the unscoped mode through the front door.
     // the tracking design, §10b.
     ...(config.trackSections != null ? { trackSections: config.trackSections } : {}),
-    // An app's page: it answers every address below it that no page below it answers, and the app on
-    // it shows them as its own screens (`@uniweb/core/resolve-route`, `appPath`). Only `true` says so.
-    ...(config.app === true ? { app: true } : {}),
+    // A page that owns the path below its address: every address below it that reaches no page
+    // below it is this page, in the state its code reads from the rest (`@uniweb/core/resolve-route`,
+    // `subroute`). Only `true` says so.
+    ...(config.subroutes === true ? { subroutes: true } : {}),
     seo: {
       noindex: seo.noindex || false,
       image: seo.image || null,
@@ -1262,7 +1263,7 @@ async function processFileAsPage(filePath, fileName, siteRoot, parentRoute) {
 
   const fileStat = await stat(filePath)
   const settings = pageSettingFields(pageConfig, pageConfig.title || extractH1(section.content) || prettifySlug(pageName))
-  noteAppPage({ app: settings.app, sections: [section] }, collectRoot === siteRoot ? sectionTypes : null, (message) =>
+  noteSubroutes({ route, subroutes: settings.subroutes, sections: [section] }, collectRoot === siteRoot ? sectionTypes : null, (message) =>
     console.warn(`[content-collector] ${relative(siteRoot, filePath)}: ${message}`),
   )
 
@@ -1978,7 +1979,7 @@ async function processPage(pagePath, pageName, siteRoot, { isIndex = false, pare
   // page's own or the site's), so the URL narrowed nothing, or a key no section
   // received — measured 2026-09-10. Removed 2026-09-11 [Diego].
 
-  noteAppPage({ app: pageConfig.app, sections: hierarchicalSections }, collectRoot === siteRoot ? sectionTypes : null, (message) =>
+  noteSubroutes({ route, subroutes: pageConfig.subroutes, sections: hierarchicalSections }, collectRoot === siteRoot ? sectionTypes : null, (message) =>
     console.warn(`[content-collector] ${relative(siteRoot, pagePath)}: ${message}`),
   )
 
