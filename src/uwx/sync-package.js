@@ -119,11 +119,18 @@ function collectReferencedModels(node, acc) {
 // (a page's path, or `/data/x.json`, names no file there and never matches). The rewrite
 // swaps only what the upload map names.
 //
-// ⭐ A TEXT NODE'S TEXT IS WHAT A READER READS, never a reference, even when all of it is a path.
-// ⛔ Until 2026-11-01 both walks took it for one: `/assets/front.jpg` in a code span in a guide was
-// warned about as a missing file, and when the site had that file, the guide's words were replaced
-// with its serve URL.
-const isReadersText = (node, key) => key === 'text' && node.type === 'text'
+// ⭐ TWO STRINGS HOLD A PATH AND REFER TO NOTHING THE SITE SENDS, so both walks pass over them:
+//
+// - A text node's text is what a reader reads, even when all of it is a path. ⛔ Until 2026-11-01
+//   both walks took it for a reference: `/assets/front.jpg` in a code span in a guide was warned
+//   about as a missing file, and when the site had that file, the guide's words were replaced with
+//   its serve URL.
+// - A fetch's `path` is where a build compiles its query's answer (`/data/<name>.json`), which a
+//   hosted site's records service answers instead. ⛔ Until 2026-12-22 a build or a `uniweb dev`
+//   before a push left that file in `public/`, so the push uploaded a site's compiled records as
+//   media and wrote the copy's serve URL into the page's fetch.
+const refersToNoFile = (node, key) =>
+  (key === 'text' && node.type === 'text') || (key === 'path' && typeof node.query === 'string')
 
 /**
  * The site-root pictures that software other than the site's pages fetches by their address: the
@@ -170,7 +177,7 @@ function walkEntityAssets(node, visitor, namesFile = null) {
   }
   if (node && typeof node === 'object') {
     for (const [key, v] of Object.entries(node)) {
-      if (!isReadersText(node, key)) walkEntityAssets(v, visitor, namesFile)
+      if (!refersToNoFile(node, key)) walkEntityAssets(v, visitor, namesFile)
     }
   }
 }
@@ -288,7 +295,7 @@ function rewriteEntityAssets(node, map, ids, bare = null) {
       }
     }
     for (const key of Object.keys(node)) {
-      if (isReadersText(node, key)) continue
+      if (refersToNoFile(node, key)) continue
       const v = node[key]
       if (typeof v === 'string') { if (map[v]) node[key] = map[v] }
       else rewriteEntityAssets(v, map, ids, bare)
