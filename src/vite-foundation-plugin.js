@@ -25,6 +25,7 @@ import { ssrDormantDynamicImports } from './foundation/ssr-dormant-imports.js'
 import { compactOutput } from './foundation/compact-output.js'
 import { libraryImports } from './foundation/library-imports.js'
 import { copiedLibraries, copiedLibrariesWarning, librariesOf } from './foundation/libraries.js'
+import { recordInstalled } from './foundation/installed-record.js'
 import { workspaceRootOf } from './site/workspace-extension.js'
 import { DEV_REBUILD_MARKER, hasDevRebuildMarker } from './foundation/dev-rebuild.js'
 
@@ -519,6 +520,10 @@ export function foundationBuildPlugin(options = {}) {
       await writeFile(schemaPath, JSON.stringify(schema, null, 2), 'utf-8')
 
       console.log(`Generated meta/schema.json with ${Object.keys(schema).length - 1} components`)
+
+      // What is installed as this is built, so that a later install which changes it makes this
+      // `dist/` old (`foundation/installed-record.js`).
+      recordInstalled(resolvedRoot, outDir)
 
       // Emit the foundation's theme-variable DEFAULTS as a :root{} baseline into
       // the delivered CSS. A runtime-loaded foundation (registry ref / URL) is

@@ -91,6 +91,7 @@ export { staleSources, staleSourceNote, unreadFolders, unreadLibraries, libraryL
 // build reads, which the CLI's freshness check asks. And the packages installed from a release, which
 // `add section --library` looks a published library up in
 export { librariesOf, installedPackagesOf, copiedLibraries, copiedLibrariesWarning } from './foundation/libraries.js'
+export { installedChanged } from './foundation/installed-record.js'
 
 // Package classification (foundation vs site vs standalone schemas package)
 export { classifyPackage, isExtensionPackage, isSchemasPackage } from './utils/classify-package.js'
