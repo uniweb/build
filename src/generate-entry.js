@@ -277,6 +277,7 @@ function detectComponentEntry(srcDir, componentPath, componentName) {
  *
  * @param {string} srcDir - Source directory
  * @param {string} [outputPath] - Output file path (default: srcDir/_entry.generated.js)
+ * @returns {Promise<Object>} What the entry holds, and `written`: false when the file already held it
  */
 export async function generateEntryPoint(srcDir, outputPath = null) {
   // Discover section types (includes meta from meta.js files)
@@ -383,6 +384,7 @@ export async function generateEntryPoint(srcDir, outputPath = null) {
 
   return {
     outputPath: output,
+    written,
     componentNames,
     layoutNames,
     foundationExports,
@@ -454,7 +456,8 @@ export function getStructuralWatchPaths(srcDir, options = {}) {
  * to decide when to re-run generateEntryPoint().
  *
  * The content-comparison guard in generateEntryPoint() makes false positives
- * cheap (discovery runs but no write), so we err on the side of regenerating.
+ * cheap (discovery runs, nothing is written and the page isn't loaded again), so
+ * we err on the side of regenerating (`dev/foundation-refresh.js`).
  *
  * The bare-file and entry-file rules below follow discovery in `sections/`: at its
  * root a file or a folder's entry file is a section type, and below it a folder

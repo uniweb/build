@@ -36,6 +36,7 @@ import { jsxExtensionGuard } from '../jsx-extension.js'
 import { foundationScopeDefine } from '../foundation/scope-define.js'
 import { DEV_BACKEND_ADDRESS_MARKER } from '../foundation/dev-rebuild.js'
 import { forwardsDevBackend } from '../dev/api-mount.js'
+import { entryRefresher, sectionRefreshPlugin } from '../dev/foundation-refresh.js'
 import { resolveModuleUrl, resolveExtensionUrls } from './extension-urls.js'
 import { resolveFoundationSrcPath } from '../utils/foundation-source-root.js'
 import { foundationImportsPlugin } from './foundation-imports.js'
@@ -305,19 +306,12 @@ export async function defineSiteConfig(options = {}) {
       const libraryDirs = librariesOf(foundationInfo.path).map(({ dir }) => dir)
       server.watcher.add(getStructuralWatchPaths(srcDir, { libraryDirs }))
 
+      const refreshEntry = entryRefresher({ srcDir, entryPath, label: '[site]', send: (message) => server.ws.send(message) })
       server.watcher.on('all', async (event, path) => {
         const reason = shouldRegenerateForFile(path, srcDir, { libraryDirs })
         if (reason) {
           console.log(`[site] Foundation ${reason}, regenerating entry...`)
-          try {
-            await generateEntryPoint(srcDir, entryPath)
-            server.ws.send({ type: 'full-reload' })
-          } catch (err) {
-            // The last good entry stays, and the page shows why it did not move: a `meta.js` that
-            // does not load, or a declaration the build cannot use, stops the build (schema.js).
-            console.warn('[site] Failed to regenerate foundation entry:', err.message)
-            server.ws.send({ type: 'error', err: { message: err.message, stack: '' } })
-          }
+          await refreshEntry()
         }
       })
     }
@@ -333,6 +327,12 @@ export async function defineSiteConfig(options = {}) {
     // Ensure foundation entry exists first (bundled mode only)
     ensureFoundationEntryPlugin,
     bundledFoundation && libraryImports({ foundationDir: bundledFoundation }),
+    // Its section types' edits, and those of the libraries it may pass types on from, shown in place
+    // under `uniweb dev`.
+    bundledFoundation && sectionRefreshPlugin(() => [
+      join(resolveFoundationSrcPath(bundledFoundation), 'sections'),
+      ...librariesOf(bundledFoundation).map(({ dir }) => join(dir, 'sections')),
+    ]),
 
     // Standard plugins
     // JSX compiles only in .jsx files — a bundled foundation's too.

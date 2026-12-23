@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path'
 import { buildSchema } from './schema.js'
 import { refuseSectionPaths } from './foundation/sections-folder.js'
 import { generateEntryPoint, shouldRegenerateForFile } from './generate-entry.js'
+import { entryRefresher } from './dev/foundation-refresh.js'
 import { processAllPreviews } from './images.js'
 import { generateFoundationVars } from './theme/index.js'
 import { DEFAULT_EXTERNALS } from './import-map-plugin.js'
@@ -590,6 +591,7 @@ export function foundationDevPlugin(options = {}) {
 
   let resolvedSrcDir
   let libraryDirs = []
+  let refreshEntry = null
 
   return {
     name: 'uniweb-foundation-dev',
@@ -618,16 +620,13 @@ export function foundationDevPlugin(options = {}) {
       const reason = shouldRegenerateForFile(file, resolvedSrcDir, { libraryDirs })
       if (reason) {
         console.log(`[foundation] ${reason}, regenerating entry...`)
-        const entryPath = join(resolvedSrcDir, entryFileName)
-        try {
-          await generateEntryPoint(resolvedSrcDir, entryPath)
-          server.ws.send({ type: 'full-reload' })
-        } catch (err) {
-          // The last good entry stays, and the page shows why: a `meta.js` that does not load, or a
-          // declaration the build cannot use, stops the build (schema.js), and the dev server lives on.
-          console.warn('[foundation] Failed to regenerate the entry:', err.message)
-          server.ws.send({ type: 'error', err: { message: err.message, stack: '' } })
-        }
+        refreshEntry ??= entryRefresher({
+          srcDir: resolvedSrcDir,
+          entryPath: join(resolvedSrcDir, entryFileName),
+          label: '[foundation]',
+          send: (message) => server.ws.send(message),
+        })
+        await refreshEntry()
       }
     },
   }
