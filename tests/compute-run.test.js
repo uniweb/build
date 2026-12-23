@@ -98,7 +98,9 @@ describe('a local run of a compute function', () => {
   )
 
   it('warns of a call longer than the budget, without stopping it', async () => {
-    const r = await call(fn('const end = Date.now() + 80\nwhile (Date.now() < end) {}\nreturn { done: true }'), 'f')
+    // A fixed amount of work, not a stretch of the clock: the budget is of processor time, and a busy
+    // machine gives a call less of it in the same 80 ms.
+    const r = await call(fn('let n = 0\nfor (let i = 0; i < 4e8; i++) n += i % 7\nreturn { done: n > 0 }'), 'f')
     expect(r.ok).toBe(true)
     expect(r.warnings).toEqual([expect.stringMatching(/more than the 50 ms one call may take/)])
   })
