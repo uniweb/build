@@ -21,7 +21,7 @@ import { areaNames, describeChildren, describePlacement, describeVisuals, lowerC
 import { describeContent, lowerData } from '@uniweb/schemas/content'
 import { normalizeData, normalizePlaceholders, schemaDeclarationOf } from '@uniweb/schemas/foundation'
 import { rootListSection } from '@uniweb/schemas/conform'
-import { SECTION_PARAMS, SECTION_KEYS, stickyDeclaration, underHeaderDeclaration, heightDeclaration, whenChangedDeclaration } from '@uniweb/schemas/section'
+import { SECTION_PARAMS, SECTION_KEYS, stickyDeclaration, underHeaderDeclaration, heightDeclaration } from '@uniweb/schemas/section'
 import { collectSchemaRefs, buildDataSchemaMap, ownSchemaRefs } from './resolve-data-schema.js'
 import { buildMappingMap } from './foundation/mappings.js'
 import {
@@ -760,7 +760,6 @@ function buildComponentEntry(name, relativePath, meta) {
   refuseStickyDeclaration(`${name} (meta.js)`, meta.sticky)
   refuseDeclaration(`${name} (meta.js)`, underHeaderDeclaration, meta.underHeader)
   refuseDeclaration(`${name} (meta.js)`, heightDeclaration, meta.height)
-  refuseDeclaration(`${name} (meta.js)`, whenChangedDeclaration, meta.whenChanged)
   refuseAreaDeclaration(`${name} (meta.js)`, meta.area)
 
   const problems = [...content.problems, ...describeChildren(meta).problems]
@@ -786,7 +785,7 @@ function refuseStickyDeclaration(owner, sticky) {
 }
 
 /**
- * Refuse a declaration its one rule cannot read — `underHeader`, `height`, `whenChanged` (`@uniweb/schemas/section`) —
+ * Refuse a declaration its one rule cannot read — `underHeader`, `height` (`@uniweb/schemas/section`) —
  * naming the component. Nothing declared, nothing checked.
  *
  * @param {string} owner - who declares it, for the message
