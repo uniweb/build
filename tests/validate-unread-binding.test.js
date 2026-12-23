@@ -259,3 +259,74 @@ describe('⛔ a delivery another section on the page took', () => {
     expect(err.message).toContain('section reads content.data.contact,')
   })
 })
+
+// ⛔ Reported until 2026-12-23: a query was asked about one page at a time, so one the whole site asks
+// for, or a page asks for its child pages too, was reported on every page where nothing reads it. It
+// arrived where it was meant to once any section it reaches took it.
+describe('⛔ a delivery a section took on another page', () => {
+  // `Team` on the page of the fixture, and a `Signup` that can name a contact on a page of its own.
+  // `site.yml` asks for the query, or `page.yml` does, as `at` says.
+  const twoPages = (options, { signupAt = 'contact', at = 'site' } = {}) => {
+    const built = site(options)
+    const fdn = built.foundationPath
+    mkdirSync(join(fdn, 'sections', 'Signup'), { recursive: true })
+    writeFileSync(join(fdn, 'sections', 'Signup', 'meta.js'), "export default { data: { contact: '@/contact' } }\n")
+    writeFileSync(join(fdn, 'sections', 'Signup', 'index.jsx'), 'export default function Signup() { return null }\n')
+    writeFileSync(join(fdn, 'schemas', 'contact.yml'), 'fields:\n  name:\n    type: string\n')
+    const pages = join(built.siteRoot, 'pages')
+    const siteYml = `name: t\nindex: home\nqueries:\n  ${options.queryName}: {}\n`
+    writeFileSync(join(built.siteRoot, 'site.yml'), at === 'site' ? `${siteYml}query: ${options.queryName}\n` : siteYml)
+    if (at === 'site') writeFileSync(join(pages, 'home', 'page.yml'), 'title: Home\n')
+    mkdirSync(join(pages, signupAt), { recursive: true })
+    writeFileSync(join(pages, signupAt, 'page.yml'), 'title: Write to us\n')
+    writeFileSync(join(pages, signupAt, 'signup.md'), '---\ntype: Signup\n---\n\n# Write to us\n')
+    return built
+  }
+
+  it("is not reported: the site's own query, read on one page", async () => {
+    const built = twoPages({ metaKey: 'team', queryName: 'team' })
+    expect(unread(await validateDataInputs(built))).toEqual([])
+  })
+
+  it("…or by the footer alone, as a site's settings are", async () => {
+    const built = twoPages({ metaKey: 'team', queryName: 'team' })
+    rmSync(join(built.siteRoot, 'pages', 'home', 'index.md'))
+    writeFileSync(join(built.siteRoot, 'pages', 'home', 'index.md'), '# Welcome\n')
+    mkdirSync(join(built.siteRoot, 'layout'), { recursive: true })
+    writeFileSync(join(built.siteRoot, 'layout', 'footer.md'), '---\ntype: Team\n---\n\n# Team\n')
+    expect(unread(await validateDataInputs(built))).toEqual([])
+  })
+
+  it('…or by a key the foundation gives every section', async () => {
+    const built = twoPages({ metaKey: 'contact', queryName: 'members' })
+    writeFileSync(join(built.foundationPath, 'main.js'), "export default { data: { members: '@/member' } }\n")
+    writeFileSync(join(built.foundationPath, 'sections', 'Team', 'meta.js'), "export default { data: { contact: '@/contact' } }\n")
+    expect(unread(await validateDataInputs(built))).toEqual([])
+  })
+
+  it("is not reported on a child page: its parent's query, read on the parent", async () => {
+    // `pages/team/` asks for the query and lists it; `pages/team/join/` holds only the form.
+    const built = twoPages({ metaKey: 'team', queryName: 'team' }, { at: 'page', signupAt: 'team/join' })
+    const pages = join(built.siteRoot, 'pages')
+    writeFileSync(join(pages, 'home', 'page.yml'), 'title: Home\n')
+    writeFileSync(join(pages, 'home', 'index.md'), '# Welcome\n')
+    writeFileSync(join(pages, 'team', 'page.yml'), 'query: team\n')
+    writeFileSync(join(pages, 'team', 'list.md'), '---\ntype: Team\n---\n\n# Team\n')
+    expect(unread(await validateDataInputs(built))).toEqual([])
+  })
+
+  it("CONTROL — the site's own query that no section reads is reported where a section reads data", async () => {
+    const built = twoPages({ metaKey: 'team', queryName: 'members' })
+    const errs = unread(await validateDataInputs(built))
+    expect(errs.map((e) => e.file).sort()).toEqual(['/ · Team', '/contact · Signup'])
+    expect(errs[0].message).toContain('this page delivers `members`')
+  })
+
+  it("CONTROL — a page's own query that nothing it reaches reads is reported, whatever another page reads", async () => {
+    const built = twoPages({ metaKey: 'team', queryName: 'team' })
+    writeFileSync(join(built.siteRoot, 'pages', 'contact', 'page.yml'), 'title: Write to us\nquery: team\n')
+    const [err, ...rest] = unread(await validateDataInputs(built))
+    expect(rest).toEqual([])
+    expect(err.file).toBe('/contact · Signup')
+  })
+})

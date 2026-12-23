@@ -184,14 +184,23 @@ export async function validateDataInputs({ siteRoot, foundationPath }) {
     sectionsOf: (p) => p?.sections,
     site: config.fetch,
   }
+  // The fetches some section took, wherever on the site it is, and the sections that received none of
+  // what reached them — judged once the whole site is walked (THE JOIN, RUN THE OTHER WAY).
+  const taken = new Set()
+  const unread = []
+  // Every section receives the foundation's own keys too (`main.js` `data:`), for its handlers.
+  const everywhere = declaredKeys(undefined, foundation._self?.data)
+  const take = (declared, levels, held = []) => {
+    const fills = fillDeclaredKeys(declared, levels, { queries: config.queries, held })
+    for (const { fetch } of fills.values()) taken.add(fetch)
+    return fills
+  }
   for (const page of site.pages || []) {
     const parent = parentOf(page)
     // Its route query, when it is on a parametric route — a page nested inside one included,
     // which is a level this check did not have.
     const route = pageRouteQuery(page, access)
-    // The sections that received none of what reached them, and the binding keys of what filled a
-    // key of any section on the page — decided once the page is walked (THE JOIN, RUN THE OTHER WAY).
-    const unread = []
+    // The binding keys of what filled a key of any section on the page.
     const reached = new Set()
     walkSections(page.sections || [], (section) => {
       const type = section.type
@@ -213,7 +222,8 @@ export async function validateDataInputs({ siteRoot, foundationPath }) {
       const levels = fetchLevels({ own: section.fetch, page: page.fetch, parent, route, site: config.fetch })
       const inputs = collectInputs(levels)
       const held = nodesOfType(section.content, 'dataBlock').map((node) => node.attrs?.tag).filter(Boolean)
-      const fills = fillDeclaredKeys(declared, levels, { queries: config.queries, held })
+      const fills = take(declared, levels, held)
+      take(everywhere, levels)
       for (const { fetch: input } of fills.values()) if (typeof input?.as === 'string') reached.add(input.as)
 
       // ⭐ **THE JOIN, RUN THE OTHER WAY: data arrived, and no key this section reads is
@@ -259,7 +269,7 @@ export async function validateDataInputs({ siteRoot, foundationPath }) {
         .filter((key) => !concepts.has(key) && !ownWords.has(key) && !blockTypes.has(key))
       if (declaredNames.length > 0 && inputs.length > 0 && fills.size === 0 && !declaredNames.some((k) => held.includes(k))) {
         const own = new Set(toFetchList(section.fetch).map((f) => f?.as).filter((as) => typeof as === 'string'))
-        unread.push({ type, declaredNames, inputs, own })
+        unread.push({ page, reached, type, declaredNames, inputs, own })
       }
 
       for (const [key, { fetch: input }] of fills) {
@@ -300,30 +310,42 @@ export async function validateDataInputs({ siteRoot, foundationPath }) {
         entry.users.push({ route: page.route, section: type, key })
       }
     })
+  }
 
-    // ⛔ NOR WHAT ANOTHER SECTION TOOK. A section is reported for what reached it and reached no
-    // section on the page, and for a query of its own that fills nothing: there the author meant
-    // data to arrive and the names didn't meet. A delivery another section on the page took arrived
-    // where it was meant to; a section that reads none of it, such as a form that can name a person
-    // on a location's page whose query fed the location's header, renders as it should.
-    // ⛔ Until 2026-11-22 each section was asked on its own, and every record page whose query fed
-    // its header reported the form beside it.
-    for (const { type, declaredNames, inputs, own } of unread) {
-      const delivered = inputs.filter((i) => own.has(i.as) || !reached.has(i.as)).map((i) => i.as)
-      if (!delivered.length) continue
-      setupErrors.push({
-        file: `${page.route || '/'} · ${type}`,
-        message:
-          `section reads ${declaredNames.map((k) => `content.data.${k}`).join(' or ')}, ` +
-          `but this page delivers ${delivered.map((k) => `\`${k}\``).join(', ')}, and none of it fills them — ` +
-          `not by name, and not by schema. The section will render with no data and nothing else will say so. ` +
-          `Name the query for the key the section reads, give the fetch that key with \`as:\`, or give the ` +
-          `section its own \`query: <name>\`.`,
-        // One user per declared key, so `uniweb validate` can print
-        // `used by /team › Team › data.team` — the key is the thing to rename.
-        users: declaredNames.map((k) => ({ route: page.route, section: type, key: k })),
-      })
-    }
+  // A layout area's sections, and the not-found page's, read the site's own query.
+  const areas = Object.values(site.layouts || {}).flatMap((layout) => Object.values(layout || {}))
+  for (const { sections } of [...areas, site.notFound].filter(Boolean)) {
+    walkSections(sections || [], (section) => {
+      take(declaredKeys(foundation[section.type]?.data, foundation._self?.data), fetchLevels({ own: section.fetch, site: config.fetch }))
+    })
+  }
+
+  // ⛔ NOR WHAT ANOTHER SECTION TOOK. A section is reported for what reached it and no section took,
+  // and for a query of its own that fills nothing: there the author meant data to arrive and the
+  // names didn't meet. A delivery another section took arrived where it was meant to; a section that
+  // reads none of it, such as a form that can name a person on a location's page whose query fed the
+  // location's header, renders as it should.
+  // ⭐ ANOTHER SECTION OF THE PAGE, OR OF ANY PAGE THE FETCH REACHES. The site asks for its settings
+  // or its store once, for whichever sections read them, a footer's or one page's, and a page's query
+  // reaches its child pages too, so whether one arrived is a question about the site.
+  // ⛔ Until 2026-11-22 each section was asked on its own, and every record page whose query fed
+  // its header reported the form beside it; until 2026-12-23 each page was, and a query in `site.yml`
+  // was reported on every page where nothing reads it.
+  for (const { page, reached, type, declaredNames, inputs, own } of unread) {
+    const delivered = inputs.filter((i) => own.has(i.as) || !(reached.has(i.as) || taken.has(i))).map((i) => i.as)
+    if (!delivered.length) continue
+    setupErrors.push({
+      file: `${page.route || '/'} · ${type}`,
+      message:
+        `section reads ${declaredNames.map((k) => `content.data.${k}`).join(' or ')}, ` +
+        `but this page delivers ${delivered.map((k) => `\`${k}\``).join(', ')}, and none of it fills them — ` +
+        `not by name, and not by schema. The section will render with no data and nothing else will say so. ` +
+        `Name the query for the key the section reads, give the fetch that key with \`as:\`, or give the ` +
+        `section its own \`query: <name>\`.`,
+      // One user per declared key, so `uniweb validate` can print
+      // `used by /team › Team › data.team` — the key is the thing to rename.
+      users: declaredNames.map((k) => ({ route: page.route, section: type, key: k })),
+    })
   }
 
   // Pass 2 — validate each unique pair ONCE, attribute findings to its users.
