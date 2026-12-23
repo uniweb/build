@@ -32,7 +32,12 @@ export const TYPE_KEYS = Object.freeze(['access', 'publicQueries'])
 
 const SIGNUP = Object.freeze(['open', 'invite_only'])
 const LEVELS = Object.freeze(['read', 'edit'])
-const ACCESS_KEYS = Object.freeze(['add', 'all'])
+/**
+ * A type's keys in `access`. `payments` lists the file's `teams` whose people may read the card
+ * payments that convey a record of the type. It stands apart from `all`, since a team's `admin`
+ * over a type's entries doesn't include its payments.
+ */
+const ACCESS_KEYS = Object.freeze(['add', 'all', 'payments'])
 /**
  * A public query's keys. `owners_in` names one of the file's `teams`: the set is then only the
  * entries whose owner is now in that team, such as a "find a member" page of current members. It
@@ -227,10 +232,11 @@ export function blueprintProblems(blueprint) {
   const teams = blueprint.teams
   const teamIds = isMap(teams) ? new Set(Object.keys(teams)) : null
   if (teams !== undefined) found.push(...teamProblems(teams))
-  if (blueprint.access !== undefined) found.push(...accessProblems(blueprint.access, teamIds))
-  if (blueprint.publicQueries !== undefined) // A file with no `teams` founds none for `owners_in` to name; one whose `teams` is refused is
-    // said once, there.
-    found.push(...publicQueryProblems(blueprint.publicQueries, teams === undefined ? new Set() : teamIds))
+  // A file with no `teams` founds none for `payments` or `owners_in` to name; one whose `teams` is
+  // refused is said once, there.
+  const founded = teams === undefined ? new Set() : teamIds
+  if (blueprint.access !== undefined) found.push(...accessProblems(blueprint.access, teamIds, founded))
+  if (blueprint.publicQueries !== undefined) found.push(...publicQueryProblems(blueprint.publicQueries, founded))
   if (blueprint.store !== undefined) found.push(...storeProblems(blueprint.store))
   if (blueprint.integrations !== undefined) found.push(...integrationProblems(blueprint.integrations))
   // How the site's members' agents begin: the site's switch and month, and each agent's settings by
@@ -335,7 +341,7 @@ function storeListProblems(at, types, what) {
   return found
 }
 
-function accessProblems(access, teamIds) {
+function accessProblems(access, teamIds, founded) {
   if (!isMap(access)) {
     return [`\`access\` is a map of types — \`access: { '@/vehicle': { add: [sales] } }\` — not ${described(access)}.`]
   }
@@ -345,16 +351,17 @@ function accessProblems(access, teamIds) {
     const name = typeNameProblem(at, type)
     if (name) found.push(name)
     if (!isMap(line)) {
-      found.push(`\`${at}\` is a map of \`add\` and \`all\` — \`'${type}': { add: open }\` — not ${described(line)}.`)
+      found.push(`\`${at}\` is a map of \`add\`, \`all\` and \`payments\` — \`'${type}': { add: open }\` — not ${described(line)}.`)
       continue
     }
     for (const key of Object.keys(line)) {
       if (!ACCESS_KEYS.includes(key)) {
-        found.push(`\`${at}.${key}\` is not one of a type's keys: \`add\`, who adds its entries, and \`all\`, who reads or edits every one.`)
+        found.push(`\`${at}.${key}\` is not one of a type's keys: \`add\`, who adds its entries, \`all\`, who reads or edits every one, and \`payments\`, the teams that read its payments.`)
       }
     }
     if ('add' in line) found.push(...addProblems(`${at}.add`, line.add, teamIds))
     if ('all' in line) found.push(...allProblems(`${at}.all`, line.all, teamIds))
+    if ('payments' in line) found.push(...paymentsProblems(`${at}.payments`, line.payments, founded))
   }
   return found
 }
@@ -390,6 +397,23 @@ function allProblems(at, all, teamIds) {
     // `admin` (the blueprint contract §3.1).
     if (level === 'admin' && who !== MEMBERS) continue
     if (!LEVELS.includes(level)) found.push(levelProblem(`${at}.${who}`, level))
+  }
+  return found
+}
+
+function paymentsProblems(at, payments, teamIds) {
+  if (!Array.isArray(payments)) {
+    return [`\`${at}\` is a list of teams — \`payments: [treasurer]\` — not ${described(payments)}.`]
+  }
+  const found = []
+  for (const team of payments) {
+    if (team === MEMBERS) {
+      found.push(`\`${at}\` names \`members\`, every signed-in account: only a team reads a type's payments.`)
+    } else if (typeof team !== 'string') {
+      found.push(`\`${at}\` lists ${described(team)}, which is not a team's id.`)
+    } else if (teamIds && !teamIds.has(team)) {
+      found.push(`\`${at}\` names \`${team}\`, which is not one of \`teams\`.`)
+    }
   }
   return found
 }

@@ -11,6 +11,7 @@
  *   '@/vehicle':
  *     add: [sales]                     # open, a list of teams, or [] for none
  *     all: { sales: edit }             # a team, or members, to read or edit; a team to admin
+ *     payments: [sales]                # the teams that read the type's payments, which admin doesn't give
  * publicQueries:                       # what visitors who are not signed in may read
  *   '@/vehicle': { whole: true, where: { status: { in: [available, pending] } } }
  * store:                               # the types the solution sells, listed first where the

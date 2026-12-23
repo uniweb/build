@@ -133,7 +133,7 @@ describe('blueprint.yml — its shape', () => {
     ['a label that is no name', { teams: { sales: { label: 7 } } }, /`teams\.sales\.label` is the team's name/],
     ['two teams of one name', { teams: { sales: {}, crew: { label: 'sales' } } }, /`teams\.sales` and `teams\.crew` are both named `sales`/],
     ['a type with no `@`', { access: { vehicle: {} } }, /`access\.vehicle` names no type: .*`'@\/vehicle'`/],
-    ['a line that is not a map', { access: { '@/x': null } }, /`access\.@\/x` is a map of `add` and `all`/],
+    ['a line that is not a map', { access: { '@/x': null } }, /`access\.@\/x` is a map of `add`, `all` and `payments`/],
     ['a key of a line that is not one', { access: { '@/x': { delete: [] } } }, /`access\.@\/x\.delete` is not one of a type's keys/],
     ['`add` as a word', { access: { '@/x': { add: 'sales' } } }, /`access\.@\/x\.add` is `open`, a list of teams, or `\[\]`/],
     ['`add` naming members', { access: { '@/x': { add: ['members'] } } }, /write `add: open`/],
@@ -141,6 +141,12 @@ describe('blueprint.yml — its shape', () => {
     ['`all` naming no team', { teams: {}, access: { '@/x': { all: { sales: 'read' } } } }, /`access\.@\/x\.all\.sales` is neither one of `teams` nor `members`/],
     ['the old `view`', { access: { '@/x': { all: { members: 'view' } } } }, /`access\.@\/x\.all\.members` is `view`: the level that reads every entry is `read`/],
     ['`admin` for every member', { access: { '@/x': { all: { members: 'admin' } } } }, /`access\.@\/x\.all\.members` is `admin`, which every member would hold/],
+    ['`payments` as a word', { teams: { staff: {} }, access: { '@/x': { payments: 'staff' } } }, /`access\.@\/x\.payments` is a list of teams/],
+    ['`payments` left empty', { access: { '@/x': { payments: null } } }, /`access\.@\/x\.payments` is a list of teams.*not empty/],
+    ['`payments` naming members', { access: { '@/x': { payments: ['members'] } } }, /`access\.@\/x\.payments` names `members`.*only a team/],
+    ['`payments` listing what is no id', { access: { '@/x': { payments: [3] } } }, /`access\.@\/x\.payments` lists `3`, which is not a team's id/],
+    ['`payments` naming a team the file does not found', { teams: { board: {} }, access: { '@/x': { payments: ['staff'] } } }, /`access\.@\/x\.payments` names `staff`, which is not one of `teams`/],
+    ['`payments` in a file with no teams', { access: { '@/x': { payments: ['staff'] } } }, /`access\.@\/x\.payments` names `staff`, which is not one of `teams`/],
     ['a public query that says nothing of `whole`', { publicQueries: { '@/x': { where: { a: 1 } } } }, /`publicQueries\.@\/x` says nothing of `whole`/],
     ['`whole` as a word', { publicQueries: { '@/x': { whole: 'yes' } } }, /`publicQueries\.@\/x\.whole` is the text `yes`.*Write `whole: true`/],
     ['a public query key that is not one', { publicQueries: { '@/x': { whole: false, page: 2 } } }, /`publicQueries\.@\/x\.page` is not one of a public query's keys/],
@@ -158,6 +164,26 @@ describe('blueprint.yml — its shape', () => {
 
   it('⭐ takes a team\'s `admin` over every entry of a type', () => {
     expect(blueprintProblems({ teams: { board: {} }, access: { '@/x': { all: { board: 'admin', members: 'read' } } } })).toEqual([])
+  })
+
+  it("⭐ takes the teams that read a type's `payments`, and sends them and pulls them back as written", () => {
+    const file = {
+      teams: { treasurer: { label: 'Treasurer' } },
+      access: { '@/memberships-level': { all: { members: 'read', treasurer: 'admin' }, payments: ['treasurer'] } }
+    }
+    expect(blueprintProblems(file)).toEqual([])
+    const wire = blueprintForWire(file, '@acme')
+    expect(wire.access).toEqual({ '@acme/memberships-level': file.access['@/memberships-level'] })
+    expect(blueprintFromWire(wire, { scope: '@acme' })).toEqual(file)
+  })
+
+  it('takes `payments` with no team, and one team twice', () => {
+    expect(blueprintProblems({ access: { '@/x': { payments: [] } } })).toEqual([])
+    expect(blueprintProblems({ teams: { a: {} }, access: { '@/x': { payments: ['a', 'a'] } } })).toEqual([])
+  })
+
+  it('says a refused `teams` once, not again at a `payments` naming it', () => {
+    expect(blueprintProblems({ teams: ['staff'], access: { '@/x': { payments: ['staff'] } } })).toHaveLength(1)
   })
 
   it("⭐ leaves a public query's set to the backend: a sort with no limit, any where, any limit", () => {
