@@ -43,6 +43,7 @@ import { foundationImportsPlugin } from './foundation-imports.js'
 import { detectFoundationType } from './foundation-ref.js'
 import { librariesOf } from '../foundation/libraries.js'
 import { libraryImports } from '../foundation/library-imports.js'
+import { bundledClasses } from '../foundation/bundled-classes.js'
 import { copiedLibraries, copiedLibrariesWarning } from '../foundation/libraries.js'
 import { workspaceRootOf } from './workspace-extension.js'
 import { readPreview, PREVIEW_ENV } from './preview.js'
@@ -337,6 +338,9 @@ export async function defineSiteConfig(options = {}) {
     // Standard plugins
     // JSX compiles only in .jsx files — a bundled foundation's too.
     jsxExtensionGuard(),
+    // Of kit and of each library, Tailwind reads what the bundled foundation has in its bundle
+    // (`foundation/bundled-classes.js`).
+    tailwind && bundledFoundation && bundledClasses({ foundationDir: bundledFoundation }),
     tailwind && tailwindcss(),
     react(),
     svgr(),

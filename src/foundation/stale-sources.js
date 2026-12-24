@@ -125,6 +125,9 @@ const NOT_SOURCE = /@source\s+not\s+(["'])(.+?)\1/g
 
 const USES_TAILWIND = /@import\s+["']tailwindcss/
 
+/** Whether a stylesheet imports Tailwind by name. */
+export const usesTailwind = (file) => USES_TAILWIND.test(withoutComments(readFileSync(file, 'utf8')))
+
 // `source(…)` on the import sets Tailwind's root: "./" reads the foundation in every build, `none`
 // in no build. Either way a site build and the foundation's own agree.
 const SETS_ITS_ROOT = /@import\s+["']tailwindcss[^"']*["'][^;]*\bsource\(/
@@ -218,7 +221,7 @@ export function exportedFile(libDir, subpath) {
 }
 
 /** The paths a stylesheet's `@source` lines start from, and those of the stylesheets it imports. */
-function pathsRead(file, seen = new Set(), libraries = []) {
+export function pathsRead(file, seen = new Set(), libraries = []) {
   if (seen.has(file)) return []
   seen.add(file)
   let css

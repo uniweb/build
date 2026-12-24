@@ -142,7 +142,7 @@ export function unnameableIn(names) {
  * Hand-rolled rather than pulled from a dependency: `@uniweb/build` is on the
  * install path of every foundation, and this is a dozen lines.
  */
-function walk(node, visit) {
+export function walk(node, visit) {
   if (!node || typeof node !== 'object') return
   if (Array.isArray(node)) {
     for (const child of node) walk(child, visit)
@@ -246,7 +246,7 @@ function isSearchEnabledCall(node) {
  *
  * @returns {Map<string, string|null>} module id → its rendered code
  */
-function collectSurvivors(bundle) {
+export function collectSurvivors(bundle) {
   const survivors = new Map()
   for (const chunk of Object.values(bundle || {})) {
     if (chunk?.type !== 'chunk' || !chunk.modules) continue

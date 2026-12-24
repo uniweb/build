@@ -20,11 +20,9 @@ import { DEFAULT_EXTERNALS } from './import-map-plugin.js'
 import { deriveSupports } from './foundation/derive-supports.js'
 import { proseWithoutStyles, PROSE_WITHOUT_STYLES_WARNING } from './foundation/prose-styles.js'
 import { staleSources, staleSourcesWarning, unreadLibraries, unreadLibrariesWarning } from './foundation/stale-sources.js'
-import { nodeEnvDefine } from './foundation/node-env.js'
-import { foundationScopeDefine } from './foundation/scope-define.js'
+import { sourcePlugins } from './foundation/source-plugins.js'
 import { ssrDormantDynamicImports } from './foundation/ssr-dormant-imports.js'
 import { compactOutput } from './foundation/compact-output.js'
-import { libraryImports } from './foundation/library-imports.js'
 import { copiedLibraries, copiedLibrariesWarning, librariesOf } from './foundation/libraries.js'
 import { recordInstalled } from './foundation/installed-record.js'
 import { workspaceRootOf } from './site/workspace-extension.js'
@@ -350,32 +348,18 @@ async function buildEntrySSR(foundationRoot, entrySourcePath, outDir) {
 
     const { build: viteBuild, esmExternalRequirePlugin } = await import('vite')
 
-    // Same transform plugins as the browser foundation build (JSX, SVGR, and —
-    // best-effort — Tailwind), but WITHOUT foundationPlugin: no schema/entry
-    // regeneration and no writeBundle recursion. CSS output is discarded.
-    const plugins = []
-    try {
-      const tailwindcss = (await import('@tailwindcss/vite')).default
-      plugins.push(tailwindcss())
-    } catch {
-      // Tailwind optional / not installed — the SSR bundle discards CSS anyway.
-    }
-    const react = (await import('@vitejs/plugin-react')).default
-    const svgr = (await import('vite-plugin-svgr')).default
+    // The plugins the browser's build takes to read the source, but WITHOUT foundationPlugin: no
+    // schema/entry regeneration and no writeBundle recursion.
     // ssrDormantDynamicImports: a package imported dynamically stays `import('pkg')`, dormant,
     // rather than folded in (see its module).
     // esmExternalRequirePlugin: the externals are its to decide, as in the browser's build
     // (`foundation/config.js` says why).
-    plugins.push(
-      libraryImports({ foundationDir: foundationRoot }),
-      react(),
-      svgr(),
-      nodeEnvDefine(),
-      foundationScopeDefine({ foundationDir: foundationRoot }),
+    const plugins = [
+      ...(await sourcePlugins(foundationRoot)),
       ssrDormantDynamicImports(),
       compactOutput(),
       esmExternalRequirePlugin({ external: SSR_EXTERNALS })
-    )
+    ]
 
     await viteBuild({
       root: foundationRoot,

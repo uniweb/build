@@ -32,6 +32,7 @@ import { foundationScopeDefine } from './scope-define.js'
 import { compactOutput } from './compact-output.js'
 import { resolveFoundationSrcDir } from '../utils/foundation-source-root.js'
 import { libraryImports } from './library-imports.js'
+import { bundledClasses } from './bundled-classes.js'
 import { refuseSectionPaths } from './sections-folder.js'
 // The ONE definition. This list used to be re-typed here, and again in
 // vite-foundation-plugin.js — three hand-synced copies of "what a foundation
@@ -134,6 +135,8 @@ export async function defineFoundationConfig(options = {}) {
     // `use-sync-external-store` does (under Tiptap, SWR, Recharts), would build cleanly and fail
     // on the page. The plugin makes it the import it stands for.
     esmExternalRequirePlugin({ external: externals }),
+    // Of kit and of each library, Tailwind reads what this foundation bundles (`bundled-classes.js`).
+    tailwind && bundledClasses({ foundationDir: foundationRoot }),
     tailwind && tailwindcss(),
     react(),
     svgr(),
