@@ -46,7 +46,7 @@ function fixedPrefix(glob) {
 const reachesOut = (path) => path.startsWith('../') || /(^|\/)node_modules(\/|$)/.test(path)
 
 // ⛔ Quoted strings are skipped, not searched: a glob's `/**/` reads exactly like a comment.
-const withoutComments = (css) =>
+export const withoutComments = (css) =>
   css.replace(/("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|\/\*[\s\S]*?\*\//g, (_, quoted) => quoted ?? '')
 
 /**

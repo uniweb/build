@@ -29,16 +29,23 @@
  * site's that bundles its foundation. `uniweb dev` reads everything, so that an import added while it
  * runs has its classes at once, whatever Tailwind keeps from one edit to the next.
  *
+ * ⛔ And not an extension's whose classes apply to the whole page (`extension-classes.js`). Its stylesheet
+ * comes after the site's foundation's, so what it has undoes what it lacks: with `sm:grid-cols-2` and no
+ * `lg:grid-cols-3`, a list of the site's in three columns had two (1.29.11, found the day it was released).
+ * Kit's classes are the ones a site is likeliest to use, so such an extension keeps them all.
+ *
  * @module @uniweb/build/foundation/bundled-classes
  */
 
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { DEFAULT_EXTERNALS } from '../import-map-plugin.js'
+import { isExtensionPackage } from '../utils/classify-package.js'
 import { resolveFoundationSrcPath } from '../utils/foundation-source-root.js'
 import { requireVite } from '../vite-version.js'
 import { collectSurvivors, walk } from './derive-supports.js'
 import { hasDevRebuildMarker } from './dev-rebuild.js'
+import { classesKeptTo } from './extension-classes.js'
 import { foundAt, installedPackagesOf, librariesOf } from './libraries.js'
 import { sourcePlugins } from './source-plugins.js'
 import { pathsRead, usesTailwind } from './stale-sources.js'
@@ -304,7 +311,9 @@ export function bundledClasses({ foundationDir }) {
       const srcDir = resolveFoundationSrcPath(foundationDir)
       // The two names the entry imports a stylesheet by, in its order (`generate-entry.js`).
       stylesheet = real(join(srcDir, 'styles.css')) ?? real(join(srcDir, 'index.css'))
-      if (stylesheet && usesTailwind(stylesheet)) unread = unbundledFiles(stylesheet, foundationDir)
+      if (!stylesheet || !usesTailwind(stylesheet)) return
+      if (isExtensionPackage(foundationDir) && !classesKeptTo(stylesheet)) return
+      unread = unbundledFiles(stylesheet, foundationDir)
     },
 
     transform: {

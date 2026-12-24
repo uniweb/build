@@ -19,7 +19,9 @@ import { generateFoundationVars } from './theme/index.js'
 import { DEFAULT_EXTERNALS } from './import-map-plugin.js'
 import { deriveSupports } from './foundation/derive-supports.js'
 import { proseWithoutStyles, PROSE_WITHOUT_STYLES_WARNING } from './foundation/prose-styles.js'
-import { staleSources, staleSourcesWarning, unreadLibraries, unreadLibrariesWarning } from './foundation/stale-sources.js'
+import { staleSources, staleSourcesWarning, unreadLibraries, unreadLibrariesWarning, usesTailwind } from './foundation/stale-sources.js'
+import { classesKeptTo, pageWideClassesWarning } from './foundation/extension-classes.js'
+import { splitFoundationName } from './foundation-name.js'
 import { sourcePlugins } from './foundation/source-plugins.js'
 import { ssrDormantDynamicImports } from './foundation/ssr-dormant-imports.js'
 import { compactOutput } from './foundation/compact-output.js'
@@ -34,6 +36,7 @@ const warnedProseWithoutStyles = new Set()
 // Likewise for a `@source` that finds nothing.
 const warnedStaleSources = new Set()
 const warnedUnreadLibraries = new Set()
+const warnedPageWideClasses = new Set()
 
 /**
  * Build schema.json with preview image references
@@ -505,6 +508,16 @@ export function foundationBuildPlugin(options = {}) {
       await writeFile(schemaPath, JSON.stringify(schema, null, 2), 'utf-8')
 
       console.log(`Generated meta/schema.json with ${Object.keys(schema).length - 1} components`)
+
+      // An extension whose classes apply to the whole page: they undo some of the site's foundation's,
+      // and nothing else says so (`foundation/extension-classes.js`).
+      if (schema._self?.role === 'extension' && !warnedPageWideClasses.has(resolvedSrcDir)) {
+        const sheet = ['styles.css', 'index.css'].map((name) => join(resolvedSrcDir, name)).find((path) => existsSync(path))
+        if (sheet && usesTailwind(sheet) && !classesKeptTo(sheet)) {
+          warnedPageWideClasses.add(resolvedSrcDir)
+          console.warn(pageWideClassesWarning(splitFoundationName(schema._self.name).bare ?? 'extension'))
+        }
+      }
 
       // What is installed as this is built, so that a later install which changes it makes this
       // `dist/` old (`foundation/installed-record.js`).

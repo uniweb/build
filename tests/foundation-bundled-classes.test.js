@@ -19,6 +19,7 @@ import { build } from 'vite'
 import { bundledClasses } from '../src/foundation/bundled-classes.js'
 import { defineFoundationConfig } from '../src/foundation/config.js'
 import { DEV_REBUILD_MARKER } from '../src/foundation/dev-rebuild.js'
+import { classesKeptTo } from '../src/foundation/extension-classes.js'
 import { generateEntryPoint } from '../src/generate-entry.js'
 
 const HERE = resolve(fileURLToPath(import.meta.url), '..')
@@ -166,6 +167,53 @@ describe('when what it bundles can’t be told ahead', () => {
     const has = await built({}, { plugins: [adds] })
     expect(has).not.toContain(12)
     expect(warn.mock.calls.flat().join('\n')).toContain('  @source "../ui/components/Chart.jsx";')
+  })
+})
+
+// A page with an extension has two stylesheets, the site's foundation's and then the extension's, and of two
+// rules for one property the later wins.
+describe('an extension', () => {
+  const EXTENSION = { 'classic/main.js': "export default { name: '@acme/classic', extension: true }\n" }
+  const nested = (opens) => `@import "tailwindcss/theme.css" layer(theme);\n@import "ui/styles.css";\n${opens}`
+  const said = (warn) => warn.mock.calls.flat().filter((text) => /Tailwind classes apply to the whole page/.test(text))
+
+  // ⛔ In 1.29.11 it left out what the site's foundation still used: a list in three columns had two.
+  it('⛔ has every class of the library while its own apply to the whole page, and its build says they do', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(await built(EXTENSION)).toEqual([2, 3, 7, 11, 12, 13, 21, 22, 23, 24, 31, 32, 41, 42])
+    expect(said(warn)).toHaveLength(1)
+    expect(said(warn)[0]).toContain('.ext-classic { @tailwind utilities; }')
+    expect(said(warn)[0]).toContain('<div className="ext-classic">')
+  })
+
+  it('⭐ has those of what it takes, as any foundation, once it keeps them to its sections', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    // As the warning writes it.
+    const has = await built({ ...EXTENSION, 'classic/styles.css': nested('@layer utilities { .ext-classic { @tailwind utilities; } }\n') })
+    expect(has).toEqual([7, 11, 21, 22, 23, 41, 42])
+    expect(said(warn)).toEqual([])
+  })
+
+  it('CONTROL: a foundation that isn’t one is told nothing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await built()
+    expect(said(warn)).toEqual([])
+  })
+
+  it.each([
+    ['nested in a layer', '@layer utilities {\n  .ext-a {\n    @tailwind utilities;\n  }\n}', '.ext-a'],
+    ['around a layer', '.ext-a { @layer utilities { @tailwind utilities source("./"); } }', '.ext-a'],
+    ['after rules of its own, and a glob with braces', '@source "./**/*.{js,jsx}";\n.own { color: red }\n#a .b { @tailwind utilities }', '#a .b'],
+    ['in a layer alone', '@layer utilities { @tailwind utilities; }', null],
+    ['in a comment', '/* .ext-a { @tailwind utilities; } */\n@tailwind utilities;', null],
+    ['imported', '@import "tailwindcss";', null],
+    ['imported, and nested too', '@import "tailwindcss/utilities.css" layer(utilities);\n.ext-a { @tailwind utilities; }', null],
+    ['none', '.own { color: red }', null]
+  ])('reads what its classes are kept to: %s', (_, css, selector) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), '.tmp-uw-kept-')))
+    roots.push(dir)
+    writeFileSync(join(dir, 'styles.css'), css)
+    expect(classesKeptTo(join(dir, 'styles.css'))).toBe(selector)
   })
 })
 
