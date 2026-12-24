@@ -99,11 +99,12 @@ describe('a local run of a compute function', () => {
 
   it('warns of a call longer than the budget, without stopping it', async () => {
     // A fixed amount of work, not a stretch of the clock: the budget is of processor time, and a busy
-    // machine gives a call less of it in the same 80 ms.
-    const r = await call(fn('let n = 0\nfor (let i = 0; i < 4e8; i++) n += i % 7\nreturn { done: n > 0 }'), 'f')
+    // machine gives a call less of it in the same 80 ms. No more work than it takes, since a machine
+    // busy enough makes the call itself run into the 5 s above.
+    const r = await call(fn('let n = 0\nfor (let i = 0; i < 2e8; i++) n += i % 7\nreturn { done: n > 0 }'), 'f')
     expect(r.ok).toBe(true)
     expect(r.warnings).toEqual([expect.stringMatching(/more than the 50 ms one call may take/)])
-  })
+  }, LIMITS.wallMs + 5000)
 
   it('runs nothing from a file that can\'t be registered, and names a function it doesn\'t export', async () => {
     const bad = await call("import x from 'y'\n" + fn('return {}'), 'f')
