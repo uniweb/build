@@ -12,7 +12,7 @@ import { answerFromFiles } from '../src/dev/records-files.js'
 import { devBackendParts, devRecordsAddress, siteServiceNames } from '../src/dev/api-mount.js'
 
 /** A stand-in backend on a real socket: answers each key from `answers`, and records what it was asked. */
-async function backend(answer) {
+async function backend(answer, { status = 200 } = {}) {
   const asked = []
   const server = createServer((req, res) => {
     const chunks = []
@@ -20,6 +20,7 @@ async function backend(answer) {
     req.on('end', () => {
       const body = JSON.parse(Buffer.concat(chunks).toString())
       asked.push({ url: req.url, body, cookie: req.headers.cookie, authorization: req.headers.authorization })
+      res.statusCode = status
       res.setHeader('content-type', 'application/json')
       res.end(JSON.stringify(answer(body)))
     })
@@ -127,6 +128,16 @@ describe('mountDevRecords', () => {
     expect(res.status).toBe(200)
     expect(res.json.data.events).toEqual([{ $name: 'f1' }])
     expect(res.json.partial.events).toMatchObject({ source: 'engine', code: 'unreachable' })
+  })
+
+  it('⛔ a backend that opens nothing to visitors (`404`) holds nothing: the files’ answer, with no `partial`', async () => {
+    // Ordinary, for a web app that keeps its entries private. Read as a failure (until 2026-12-23),
+    // every key said a source was missing.
+    engine = await backend(() => null, { status: 404 })
+    const ask = mounted({ address: engine.address, answerFiles: async ({ key }) => ({ records: key === 'events' ? [{ $name: 'f1' }] : [], whole: false, cursor: null }) })
+    const res = await ask({ events: { schema: '@acme/event' }, notices: { schema: '@acme/notice' } })
+    expect(res.json).toEqual({ data: { events: [{ $name: 'f1' }], notices: [] } })
+    expect(engine.asked).toHaveLength(1)
   })
 
   it('a key missing from the backend’s answer is partial, not empty', async () => {

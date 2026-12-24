@@ -27,7 +27,8 @@ export const DEV_RECORDS_ADDRESS = '/_records'
  * and the cursor this hands out names that source: the backend's own token sealed inside, or where
  * the files' list resumes. A page asked with it is asked of that source alone.
  *
- * ⭐ A BACKEND THAT DOESN'T ANSWER leaves each key the files' answer, and says so in `partial`.
+ * ⭐ A BACKEND THAT DOESN'T ANSWER leaves each key the files' answer, and says so in `partial`. One
+ * that answers `404` opens nothing to visitors, which is an answer: it holds nothing for any key.
  *
  * ⛔ Registered SYNCHRONOUSLY, like `mountDevApi`.
  *
@@ -135,6 +136,7 @@ async function askEngine(send, url, questions) {
   } catch {
     // reported below
   }
+  if (response.status === 404) return { data: Object.fromEntries(Object.keys(questions).map((key) => [key, []])) }
   if (!response.ok) {
     return { failure: { code: `http-${response.status}`, detail: parsed?.detail || `${url} answered ${response.status}.` } }
   }
