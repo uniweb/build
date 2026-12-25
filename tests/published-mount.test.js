@@ -21,10 +21,11 @@ function fakeServer() {
     middlewares: { use: (fn) => stack.push(fn) },
     ssrLoadModule: (href) => import(href),
     stack,
-    async call(url, { method = 'GET', headers = {}, body } = {}) {
+    async call(url, { method = 'GET', headers = {}, body, leaves = false } = {}) {
       const req = { url, method, headers: { host: 'localhost:5173', ...headers } }
       req[Symbol.asyncIterator] = async function* () {
         if (body) yield Buffer.from(body)
+        if (leaves) throw new Error('aborted') // the browser went before its request's end
       }
       const res = {
         statusCode: 0,
@@ -194,6 +195,44 @@ describe('mountPublished — forwarding, same-origin', () => {
     const res = await server.call(`${PUBLISHED_MOUNT}/backend/_api/session`)
     expect(res.statusCode).toBe(502)
     expect(JSON.parse(res.text)).toMatchObject({ title: 'Published Site Unreachable' })
+  })
+
+  // Nothing awaits a dev server's handler, so one that rejects ends the process: until 2026-12-25
+  // each of the next two stopped `uniweb dev`.
+  it('⛔ an answer that breaks off partway is a 502 that says so, and none of it is passed on', async () => {
+    // How a host fails partway through a long answer: its `200` has gone, so it cuts the connection.
+    const cut = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'sid=abc' })
+      res.write('{"data":{"events":[{"$name":"one"},')
+      setTimeout(() => res.destroy(), 20)
+    })
+    await new Promise((resolve) => cut.listen(0, '127.0.0.1', resolve))
+    const origin = `http://127.0.0.1:${cut.address().port}`
+    try {
+      const server = fakeServer()
+      mountPublished(server, { targets: { records: origin }, site: 'http://acme.localhost:8080/', log: () => {} })
+      const res = await server.call(`${PUBLISHED_MOUNT}/records/_query/en`, { method: 'POST', body: '{}' })
+      expect(res.statusCode).toBe(502)
+      expect(res.headers).toEqual({ 'content-type': 'application/problem+json' })
+      expect(JSON.parse(res.text)).toMatchObject({ title: 'Answer Cut Short', detail: expect.stringContaining(origin) })
+    } finally {
+      await new Promise((resolve) => cut.close(resolve))
+    }
+  })
+
+  it('⛔ a browser that leaves while it sends ends its own request, and nothing is forwarded', async () => {
+    const server = await mounted()
+    await server.call(`${PUBLISHED_MOUNT}/backend/_api/entities`, { method: 'POST', body: '{"schema":', leaves: true })
+    expect(host.asked).toEqual([])
+  })
+
+  it('forwards from a dev server on https, whose HTTP/2 requests carry `:method` and `:path`', async () => {
+    const server = await mounted()
+    const res = await server.call(`${PUBLISHED_MOUNT}/backend/_api/session`, {
+      headers: { ':method': 'GET', ':path': '/', ':scheme': 'https', ':authority': 'localhost:5173', cookie: 'sid=abc' },
+    })
+    expect(res.statusCode).toBe(200)
+    expect(host.asked[0].headers.cookie).toBe('sid=abc')
   })
 
   it('a cookie over https keeps everything but its domain and path', () => {

@@ -51,8 +51,10 @@ export function mountPublished(server, { targets, site, base = '/', fetch: send 
 
     const sent = await forwardRequest(req, res, `${origin}${rest}`, { origin: siteOrigin, fetch: send })
     if (!sent.ok) {
-      const err = sent.error
-      return problem(res, 502, 'Published Site Unreachable', `Could not reach ${origin}: ${err?.cause?.message || err.message}`)
+      const why = sent.error?.cause?.message || sent.error.message
+      return sent.cut
+        ? problem(res, 502, 'Answer Cut Short', `${origin} broke off partway through its answer: ${why}`)
+        : problem(res, 502, 'Published Site Unreachable', `Could not reach ${origin}: ${why}`)
     }
   })
 

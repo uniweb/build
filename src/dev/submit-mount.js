@@ -73,7 +73,12 @@ export function mountDevSubmit(server, { root, base = '/', log = console.log } =
     if (req.method !== 'POST') return reply(405, { error: 'A form is sent with POST.' })
 
     const step = path.slice(prefix.length).replace(/\/+$/, '')
-    const bytes = await readBody(req)
+    let bytes
+    try {
+      bytes = await readBody(req)
+    } catch {
+      return // the page left before its end: nobody to answer, and a rejection here ends the dev server
+    }
 
     if (step === '') {
       let body

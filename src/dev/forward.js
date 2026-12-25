@@ -15,37 +15,49 @@
  *
  * ⭐ A cookie the backend sets is kept on the dev server's origin (`firstPartyCookie`).
  *
- * ⚠️ The answer is read whole before it is sent on, so a streamed one arrives at its end.
+ * ⚠️ The answer is read whole before it is sent on, so a streamed one arrives at its end. One that
+ * breaks off partway is no answer: none of it is sent on, and the caller says what happened.
  */
 
 /**
+ * ⛔ Never rejects. Nothing awaits a dev server's handler, so a rejection there ends the process:
+ * until 2026-12-25 one answer that broke off, or a browser that left while sending, stopped
+ * `uniweb dev`.
+ *
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res
  * @param {string} target - the whole address to send to
  * @param {object} options
  * @param {string} options.origin - the `Origin` the request carries, when it carries one
  * @param {typeof fetch} [options.fetch]
- * @returns {Promise<{ ok: true } | { ok: false, error: Error }>} not ok when the backend could not be reached; nothing has been written to `res` then
+ * @returns {Promise<{ ok: true } | { ok: false, error: Error, cut?: true }>} not ok when the backend
+ *   could not be reached, when its answer broke off (`cut`), or when the browser left before its
+ *   request's end; nothing has been written to `res` then
  */
 export async function forwardRequest(req, res, target, { origin, fetch: send = globalThis.fetch }) {
   const headers = new Headers()
   for (const [key, value] of Object.entries(req.headers)) {
-    if (value === undefined || NOT_SENT.has(key)) continue
+    // `:path` and its like are HTTP/2's, which a dev server on https speaks: no header is named so.
+    if (value === undefined || key.startsWith(':') || NOT_SENT.has(key)) continue
     headers.set(key, Array.isArray(value) ? value.join(', ') : value)
   }
   if (headers.has('origin')) headers.set('origin', origin)
   const init = { method: req.method, headers, redirect: 'manual' }
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    const chunks = []
-    for await (const chunk of req) chunks.push(chunk)
-    if (chunks.length) init.body = Buffer.concat(chunks)
-  }
 
   let response
+  let bytes
   try {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      if (chunks.length) init.body = Buffer.concat(chunks)
+    }
     response = await send(target, init)
+    // Before anything is written to `res`, so an answer that breaks off can still be reported.
+    // Bytes, never text: an answer may be an image or a file.
+    bytes = Buffer.from(await response.arrayBuffer())
   } catch (error) {
-    return { ok: false, error }
+    return response ? { ok: false, error, cut: true } : { ok: false, error }
   }
   res.statusCode = response.status
   response.headers.forEach((value, key) => {
@@ -56,8 +68,6 @@ export async function forwardRequest(req, res, target, { origin, fetch: send = g
     const secure = Boolean(req.socket?.encrypted)
     res.setHeader('set-cookie', cookies.map((cookie) => firstPartyCookie(cookie, { secure })))
   }
-  // Bytes, never text: an answer may be an image or a file.
-  const bytes = Buffer.from(await response.arrayBuffer())
   res.end(bytes.length ? bytes : undefined)
   return { ok: true }
 }

@@ -114,13 +114,10 @@ export function mountDevApi(server, { root }) {
     // `/_api/x` → `<address>/x`, `/_api?q` → `<address>?q`, `/_api` → `<address>`
     const sent = await forwardRequest(req, res, `${address}${req.url.slice(prefix.length)}`, { origin })
     if (!sent.ok) {
-      const err = sent.error
-      problem(
-        res,
-        502,
-        'Backend Unreachable',
-        `$devBackend: could not reach ${address} (${err?.cause?.message || err.message}). Is the backend running?`
-      )
+      const why = sent.error?.cause?.message || sent.error.message
+      return sent.cut
+        ? problem(res, 502, 'Answer Cut Short', `$devBackend: ${address} broke off partway through its answer (${why}).`)
+        : problem(res, 502, 'Backend Unreachable', `$devBackend: could not reach ${address} (${why}). Is the backend running?`)
     }
   })
   console.log(`[dev-api] ${prefix}/* → ${address}`)

@@ -35,10 +35,11 @@ function foundation(files) {
 function server(options = {}) {
   const handler = devComputeHandler({ foundationDir: dir, ...options })
   return {
-    async call(url, { method = 'POST', body = '{}', headers = {} } = {}) {
+    async call(url, { method = 'POST', body = '{}', headers = {}, leaves = false } = {}) {
       const req = { url, method, headers }
       req[Symbol.asyncIterator] = async function* () {
         if (body) yield Buffer.from(body)
+        if (leaves) throw new Error('aborted') // the engine went before its call's end
       }
       const res = { statusCode: 0, headers: {}, body: undefined, setHeader(k, v) { this.headers[k.toLowerCase()] = v }, end(b) { this.body = b } }
       let passed = false
@@ -129,6 +130,12 @@ describe('devComputeHandler', () => {
     const named = await call(`${DEV_COMPUTE_ADDRESS}/lib/score/1/total`)
     expect([named.statusCode, JSON.parse(named.body)]).toEqual([200, { total: 42 }])
     expect((await call(`${DEV_COMPUTE_ADDRESS}/lib/other/1/total`)).statusCode).toBe(404)
+  })
+
+  it('⛔ an engine that leaves while it sends is answered nothing, and the function does not run', async () => {
+    foundation({ 'compute/grading.js': GRADER })
+    const res = await server().call(`${DEV_COMPUTE_ADDRESS}/acme/grading/1/grade`, { body: '{"answers":["b"]}', leaves: true })
+    expect(res).toMatchObject({ statusCode: 0, body: undefined, passed: false })
   })
 
   it('passes everything outside its address through', async () => {

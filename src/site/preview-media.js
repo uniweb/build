@@ -16,7 +16,7 @@
  */
 import { existsSync, statSync } from 'node:fs'
 import { join, normalize, sep } from 'node:path'
-import { Readable } from 'node:stream'
+import { Readable, pipeline } from 'node:stream'
 
 const MEDIA_DESTINATIONS = new Set(['image', 'video', 'audio', 'track', 'font'])
 
@@ -54,7 +54,9 @@ export function previewMediaPlugin({ backend, siteRoot }) {
           if (value) res.setHeader(header, value)
         }
         if (req.method === 'HEAD' || !upstream.body) return res.end()
-        Readable.fromWeb(upstream.body).pipe(res)
+        // ⛔ Never `.pipe(res)`: a file that breaks off partway is then an `error` nobody listens for,
+        // which ends the dev server. `pipeline` ends this response alone, as the backend would have.
+        pipeline(Readable.fromWeb(upstream.body), res, () => {})
       })
     }
   }

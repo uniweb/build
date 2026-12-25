@@ -99,7 +99,12 @@ export function devComputeHandler({ foundationDir, keyFile = null, now = () => M
     const [scopePart, name, , exportName] = parts
     const ref = `@${scopePart.replace(/^@/, '')}/${name}`
 
-    const body = await readBody(req, LIMITS.inputBytes)
+    let body
+    try {
+      body = await readBody(req, LIMITS.inputBytes)
+    } catch {
+      return // the engine left before its end: nobody to answer, and a rejection here ends the dev server
+    }
     if (body === null) return refuse(res, 413, 'input-too-large')
 
     const { secret, problem } = secretNow()

@@ -166,6 +166,7 @@ describe('the media a preview fetches from its backend', () => {
       res.on('data', (c) => chunks.push(c))
       return new Promise((resolve) => {
         res.on('end', () => resolve({ passed: false, status: res.statusCode, headers, body: Buffer.concat(chunks).toString() }))
+        res.on('close', () => resolve({ passed: false, brokeOff: true })) // closed with no end
         middleware(req(url, { 'sec-fetch-dest': dest }), res, () => resolve({ passed: true }))
       })
     }
@@ -178,6 +179,18 @@ describe('the media a preview fetches from its backend', () => {
 
     it('says the backend lacks it too, rather than answering `index.html`', async () => {
       expect(await serve('/media/missing.png')).toMatchObject({ passed: false, status: 404 })
+    })
+
+    it('⛔ a file that breaks off partway breaks its own response, never the dev server', async () => {
+      globalThis.fetch = async () =>
+        new Response(
+          new ReadableStream({
+            start: (c) => c.enqueue(new TextEncoder().encode('half')),
+            pull: (c) => c.error(new TypeError('terminated')),
+          }),
+          { headers: { 'content-type': 'image/png' } }
+        )
+      expect(await serve('/media/abc/base.png')).toEqual({ passed: false, brokeOff: true })
     })
 
     it('CONTROL — the site’s own file, and anything not media, never leave the dev server', async () => {

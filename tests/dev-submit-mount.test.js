@@ -17,10 +17,11 @@ function fakeServer() {
   return {
     middlewares: { use: (fn) => stack.push(fn) },
     stack,
-    async call(url, { method = 'POST', body, headers = {} } = {}) {
+    async call(url, { method = 'POST', body, headers = {}, leaves = false } = {}) {
       const req = { url, method, headers: { host: 'site.test', ...headers } }
       req[Symbol.asyncIterator] = async function* () {
         if (body !== undefined) yield Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))
+        if (leaves) throw new Error('aborted') // the page went before its request's end
       }
       const res = { statusCode: 0, headers: {}, body: undefined, setHeader(k, v) { this.headers[k] = v }, end(b) { this.body = b } }
       let passed = false
@@ -133,6 +134,16 @@ describe('mountDevSubmit', () => {
     expect((await server.call('/_submit', { body: 'not json' })).statusCode).toBe(400)
     expect((await server.call('/_submit', { body: { formId: 'x' } })).statusCode).toBe(400)
     expect((await server.call('/_submit/upload', { body: 'x', headers: { 'x-submission-id': 'nope', 'x-slot': '0' } })).statusCode).toBe(400)
+  })
+
+  it('⛔ a page that leaves while it sends is answered nothing, and nothing is kept', async () => {
+    const root = await site('name: S\nservices:\n  submit: true\n')
+    const server = fakeServer()
+    mountDevSubmit(server, { root, log })
+    lines.length = 0
+    const res = await server.call(DEV_SUBMIT_ADDRESS, { body: { formId: 'contact', formData: { name: 'Ada' } }, leaves: true })
+    expect(res).toMatchObject({ statusCode: 0, body: undefined, passed: false })
+    expect(lines).toEqual([])
   })
 
   it('passes everything else through, and finds its address under the site’s base path', async () => {

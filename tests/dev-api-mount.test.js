@@ -243,6 +243,28 @@ describe('`$devBackend: <address>` — a backend on this machine', () => {
     expect(JSON.parse(res.body).detail).toContain('http://127.0.0.1:1/api')
   })
 
+  it('answers 502, saying the answer broke off, when the backend stops partway through one', async () => {
+    const cut = createServer((_req, res) => {
+      res.write('{"rows":[')
+      setTimeout(() => res.destroy(), 20)
+    })
+    await new Promise((done) => cut.listen(0, '127.0.0.1', done))
+    const at = `http://127.0.0.1:${cut.address().port}/api`
+    try {
+      const server = fakeServer()
+      mountDevApi(server, { root: await siteWith(at) })
+      const res = await call(server, '/_api/entities')
+      expect(res.statusCode).toBe(502)
+      const { title, detail } = JSON.parse(res.body)
+      expect(title).toBe('Answer Cut Short')
+      expect(detail).toContain(at)
+      // It is running: it answered.
+      expect(detail).not.toContain('Is the backend running?')
+    } finally {
+      await new Promise((done) => cut.close(done))
+    }
+  })
+
   it('⛔ refuses an address that is not http(s), and a module', async () => {
     // `localhost:1234/api` parses as the scheme `localhost:`.
     expect(() => devBackendAddress('localhost:1234/api')).toThrow(/is not an http\(s\) address/)
