@@ -314,6 +314,18 @@ describe('the @std standards, as register sends them', () => {
     expect(doc.entities.find((e) => e.name === '@std/person').icon).toBe('lu-user')
   })
 
+  // A path in `i18n` that names no label stops the build of every foundation that uses the type.
+  it('an article goes with its names in each language, and its publication date as the date it sorts by', () => {
+    const article = doc.entities.find((e) => e.name === '@std/article')
+    expect(article).toMatchObject({ label: 'Article', plural: 'Articles' })
+    expect(Object.keys(article.i18n).sort()).toEqual(['de', 'es', 'fr', 'zh'])
+    expect(article.i18n.fr['section.brief.field.date.label']).toBe('Date de publication')
+    const { fields } = article.sections.brief
+    expect(fields.date).toMatchObject({ type: 'date', label: 'Publication date', sort_date: true })
+    expect(Object.keys(fields).filter((name) => fields[name].sort_date)).toEqual(['date'])
+    expect(Object.keys(fields).filter((name) => fields[name].required)).toEqual(['title'])
+  })
+
   // Form and nav declare `linkable: false` (2026-09-30 [Diego]), and so does overlay (2026-11-22): a
   // block inside a section, never placed in a site's folder or referenced. Every other standard is
   // linkable by saying nothing, so it is sent with no `linkable` at all.
