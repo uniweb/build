@@ -36,7 +36,7 @@ function installCopy(exports, files) {
 describe('a ref to a standard schema', () => {
   it("resolves '@academic/<name>' from a foundation that declares nothing, with every type it names", async () => {
     const map = await buildDataSchemaMap(['@academic/project'], { srcDir: dir })
-    expect(Object.keys(map).sort()).toEqual(['@academic/group', '@academic/profile', '@academic/project', '@academic/unit', '@std/article', '@std/publication'])
+    expect(Object.keys(map).sort()).toEqual(['@academic/group', '@academic/profile', '@academic/project', '@academic/publication', '@academic/unit', '@std/article'])
     expect(map['@academic/project'].sections.members.fields.member).toMatchObject({ type: 'ref', ref: '@academic/profile' })
   })
 
