@@ -61,6 +61,7 @@ import { parseBibtex } from '@citestyle/bibtex'
 import { DATA_DIR, withoutRouteVariables, mapQueryPaths, BRANCH_KEY } from '@uniweb/core'
 import { applyWhere, applySort, refuseUnder, refuseOutsideLanguage, refuseQueryRoute, refuseLimit, refuseFilter } from './data-fetcher.js'
 import { resolveAssetPath, walkContentAssets, isLocalAssetPath } from './assets.js'
+import { schemaTitle } from '../foundation/entity-titles.js'
 import { readEntityPool, groupPoolBySchema, poolDirsForSchema } from './entity-pool.js'
 import { readRecordsConfig, resolveFolder, folderTreeOrder } from './records-config.js'
 import { isDraftRecord } from './record-draft.js'
@@ -1255,6 +1256,8 @@ function briefBuilder(schema) {
  *   draft is a record that is not delivered while the site is published.
  * @param {Object} [options.dataSchemas] - normalized data schemas by ref, to deliver the
  *   records in; resolved from the site's foundation when absent (`resolveRecordSchemas`)
+ * @param {Object} [options.titles] - filled, by query name, with the function that names each of its
+ *   records, where their data schema says how (`schemaTitle`)
  * @param {boolean} [options.noteUnsendable=true] - end with a note for each record a push cannot
  *   carry (`noteUnsendable`). Off for `uniweb validate`, which reports them itself
  * @returns {Promise<Object>} Map of query name to items array
@@ -1267,7 +1270,7 @@ function briefBuilder(schema) {
  */
 export async function processQueries(siteDir, queriesConfigIn, recordsDir, basePath = '/', options = {}) {
   // `drafts`: a Set this run adds each draft record's file to, kept or left out (`withheld`).
-  const { locale = null, includeDrafts = false, drafts = null, noteUnsendable: noting = true } = options
+  const { locale = null, includeDrafts = false, drafts = null, titles = null, noteUnsendable: noting = true } = options
   // ⭐ A SITE WITH NO QUERIES STILL HAS ITS RECORDS CHECKED. Every file in the records directory is
   // a record a push sends, read by a query or not, so a folder whose data schema resolves to nothing
   // stops this as it stops the push (`refuseRecordsWithoutSchema`), and nothing is compiled. ⛔ Until
@@ -1363,6 +1366,8 @@ export async function processQueries(siteDir, queriesConfigIn, recordsDir, baseP
     parsed.includeDrafts = includeDrafts
     parsed.drafts = drafts
     parsed.dataSchema = (parsed.schema && dataSchemas[parsed.schema]) || null
+    const named = titles && schemaTitle(parsed.dataSchema)
+    if (named) titles[name] = named
     parsed.references = references
     parsed.unsendable = unsendable
     if (parsed.poolEntities.length === 0 && isBackendModel(parsed.schema)) {

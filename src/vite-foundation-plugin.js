@@ -11,6 +11,7 @@ import { writeFile, mkdir, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { buildSchema } from './schema.js'
+import { untitledTypes } from './foundation/entity-titles.js'
 import { refuseSectionPaths } from './foundation/sections-folder.js'
 import { generateEntryPoint, shouldRegenerateForFile } from './generate-entry.js'
 import { entryRefresher } from './dev/foundation-refresh.js'
@@ -503,6 +504,14 @@ export function foundationBuildPlugin(options = {}) {
         isProduction,
         derivedSupports
       )
+
+      for (const { ref, types } of untitledTypes(schema, schema.dataSchemas || {})) {
+        console.warn(
+          `[uniweb] ${types.join(', ')} show${types.length > 1 ? '' : 's'} one ${ref}, and nothing says what one is called: its schema has no ` +
+            "'title' or 'name' field. A page about one would have the same title for every entry. " +
+            "Name the fields that make it, in the schema: title: [first_name, family_name]."
+        )
+      }
 
       const schemaPath = join(metaDir, 'schema.json')
       await writeFile(schemaPath, JSON.stringify(schema, null, 2), 'utf-8')

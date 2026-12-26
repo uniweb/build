@@ -359,3 +359,17 @@ describe('a `multi` route field expands member-wise (ruled 2026-09-12 [Diego])',
     expect(stats.unrouted['/tags/:tag']).toBe(2)
   })
 })
+
+describe('an expanded page is named as the browser names it (`Website#entityTitle`)', () => {
+  const template = { route: '/team/:slug', isDynamic: true, paramName: 'slug', title: 'Member' }
+  const list = { route: '/team', isDynamic: false, fetch: { query: 'team', path: '/data/team.json', as: 'team' } }
+  const records = [{ $name: 'ada', first: 'Ada', last: 'Lovelace' }]
+  const titleWith = (foundations) => expandDynamicPages([list, template], parentData(records, 'team', '/team'), noop, undefined, { queries: { team: { schema: '@acme/member' } }, foundations })
+    .find((p) => p.route === '/team/ada').title
+
+  it('by the foundation\u2019s function for its type, else by the usual names', () => {
+    expect(titleWith([{ default: { titles: { '@/member': (e) => `${e.first} ${e.last}` } } }])).toBe('Ada Lovelace')
+    // CONTROL \u2014 with none, the last of the usual names is the file's
+    expect(titleWith([{ default: {} }])).toBe('ada')
+  })
+})

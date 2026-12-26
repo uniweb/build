@@ -587,7 +587,7 @@ export async function routedSchema(ref, srcDir) {
   return !!(aliases[ref] || aliases[`@${m[1]}`])
 }
 
-async function loadSchemaAliases(srcDir) {
+export async function loadSchemaAliases(srcDir) {
   const file = join(srcDir, 'schemas.config.js')
   if (!existsSync(file)) return {}
 

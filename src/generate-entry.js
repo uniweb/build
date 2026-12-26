@@ -5,11 +5,13 @@
  *
  * Exports:
  * - each section type, by name: `export { Hero, Team }`
- * - a default export, `{ meta, capabilities, layoutMeta }`:
+ * - a default export, `{ meta, capabilities, layoutMeta }`, and `titles` where a type declares one:
  *   - `capabilities` - what the runtime reads of src/main.js (`extractFoundationRuntime`): the
  *     code it calls, referenced from the module, and its data, lean — plus the discovered layouts
  *   - `meta` - per-component runtime metadata extracted from meta.js files
  *   - `layoutMeta` - per-layout runtime metadata (transitions, layers, scroll, defaults)
+ *   - `titles` - by schema ref, the function that names an entity of a type whose data schema declares
+ *     a `title` (`foundation/entity-titles.js`)
  * - what `HOST_SHAREABLE_PACKAGES` names of a package the foundation depends on
  *
  * `meta` contains only properties needed at runtime (`runtime-schema.js`):
@@ -43,6 +45,7 @@ import { SECTIONS_PATH } from './foundation/sections-folder.js'
 import { extractAllRuntimeSchemas, extractAllLayoutRuntimeSchemas, extractFoundationRuntime } from './runtime-schema.js'
 import { resolveDefaultLayout } from './foundation/default-layout.js'
 import { SCHEMA_EXTENSIONS } from './resolve-data-schema.js'
+import { declaredTitles, titlesSource } from './foundation/entity-titles.js'
 
 /**
  * The files a foundation's data schemas are read from, relative to its source root:
@@ -140,6 +143,7 @@ function generateEntrySource(components, options = {}) {
     meta = {},
     layouts = {},
     layoutMeta = {},
+    titles = {},
     hostShareableImports = [],
   } = options
 
@@ -223,8 +227,10 @@ function generateEntrySource(components, options = {}) {
   lines.push(`const layoutMeta = ${layoutMetaJson}`)
 
   // Default export — non-component data (naturally unforgeable key)
+  const titleLines = titlesSource(titles)
+  if (titleLines.length > 0) lines.push('', ...titleLines)
   lines.push('')
-  lines.push('export default { meta, capabilities, layoutMeta }')
+  lines.push(`export default { meta, capabilities, layoutMeta${titleLines.length > 0 ? ', titles' : ''} }`)
 
   // Re-export host-shareable packages the foundation actually imports.
   // Lets unipress reach the foundation's bundled copy instead of importing
@@ -330,11 +336,15 @@ export async function generateEntryPoint(srcDir, outputPath = null) {
   delete foundationRuntime.data.defaultLayout
 
   // Per-component runtime metadata. ⭐ No data schema is resolved for it: the runtime reads a
-  // declared key's ref and nothing of its shape (2026-10-05), so the entry no longer depends on
-  // a schema file — `schema.js` resolves them, for schema.json, and a missing one stops the
-  // build there. ⛔ Until then the entry carried each key's field defaults, resolved here, and a
-  // foundation-tier `data:` key got none, having no per-component place to put them.
+  // declared key's ref and nothing of its shape (2026-10-05). ⛔ Until then the entry carried each
+  // key's field defaults, resolved here, and a foundation-tier `data:` key got none, having no
+  // per-component place to put them.
   const meta = extractAllRuntimeSchemas(components)
+
+  // The one thing the entry holds of a data schema: what an entity of the type is called, where the
+  // schema says (2026-12-26). `schema.js` resolves them all, for schema.json, and a missing one stops
+  // the build there.
+  const titles = await declaredTitles(components, foundationConfig.data, srcDir)
 
   // Extract per-layout runtime metadata from meta.js files
   const layoutMeta = extractAllLayoutRuntimeSchemas(layouts)
@@ -351,6 +361,7 @@ export async function generateEntryPoint(srcDir, outputPath = null) {
     meta,
     layouts,
     layoutMeta,
+    titles,
     hostShareableImports,
   })
 
@@ -547,10 +558,10 @@ export function shouldRegenerateForFile(file, srcDir, { libraryDirs = [] } = {})
   }
 
   // The foundation's data schemas — `schemas/<name>.<ext>` and `schemas.config.js`.
-  // ⚠️ The entry holds nothing read from one since 2026-10-05 (no field defaults), so
-  // regenerating it changes nothing. The match stays for the dev rebuild of a
-  // runtime-linked foundation (`dev/plugin.js`), which also writes the editor's
-  // schema.json — whose `dataSchemas` a schema change does move.
+  // The entry holds one thing read from one: the fields that make an entity's title, where the
+  // schema says (`foundation/entity-titles.js`), so another edit regenerates it unchanged. The dev
+  // rebuild of a runtime-linked foundation (`dev/plugin.js`) writes the editor's schema.json too,
+  // whose `dataSchemas` any schema change moves.
   if (rel.startsWith(`${SCHEMAS_PATH}/`)) {
     const inner = rel.slice(SCHEMAS_PATH.length + 1)
     if (!inner.includes('/') && SCHEMA_EXTENSIONS.some(ext => inner.endsWith(ext))) {

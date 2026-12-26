@@ -23,6 +23,7 @@ import {
   deriveCacheKey,
   evaluateQuery,
 } from '@uniweb/core'
+import { titleFor } from '@uniweb/core/data-keys'
 import { isDynamicRoute, recordTitle, recordImage, recordDescription, routePatternToRegex, routeFieldOf } from '@uniweb/core/route-match'
 import DataStore from '@uniweb/core/datastore'
 import { DEFAULT_ICON_BASE } from '@uniweb/core/icon-corpus'
@@ -318,7 +319,7 @@ export function localizeRedirectTarget(target, { website, locale, isDefault, rou
   return (website.basePath || '') + withSlash
 }
 
-export function expandDynamicPages(pages, fetched, onProgress = () => {}, stats = { unrouted: {} }, { siteFetch = null, queries = null } = {}) {
+export function expandDynamicPages(pages, fetched, onProgress = () => {}, stats = { unrouted: {} }, { siteFetch = null, queries = null, foundations = [] } = {}) {
   if (!stats.unrouted) stats.unrouted = {}
   const expandedPages = []
 
@@ -402,7 +403,10 @@ export function expandDynamicPages(pages, fetched, onProgress = () => {}, stats 
     const items = data
     const key = route.key
     // The field the route query binds the URL's last segment to, if any — else `[slug]` names `$name`.
-    const field = routeFieldOf(queries?.[route.config?.query ?? key])
+    const query = queries?.[route.config?.query ?? key]
+    const field = routeFieldOf(query)
+    // What names an entity of the query's type, where a foundation has it (`Website#entityTitle`).
+    const named = titleFor(query?.schema, foundations)
 
     onProgress(`  Expanding ${page.route} → ${items.length} pages from ${key}`)
 
@@ -483,9 +487,9 @@ export function expandDynamicPages(pages, fetched, onProgress = () => {}, stats 
         }
 
         // The record names the page by the rule the SPA and the search index read
-        // (`recordTitle`). ⛔ Until 2026-09-14 this read `title` alone, so a person record's
+        // (`entityTitle`). ⛔ Until 2026-09-14 this read `title` alone, so a person record's
         // page kept the template's own title.
-        const title = recordTitle(item)
+        const title = named?.(item) || recordTitle(item)
         if (title) concretePage.title = title
         // Described by the SPA's rule too (`recordDescription`): text only. ⛔ Until 2026-11-06 a
         // rich-text `description` was taken as it came, and the page's meta description read
@@ -1038,6 +1042,28 @@ async function prerenderPages(siteDir, options, modules) {
     // Store fetchedData on siteContent for runtime DataStore pre-population
     siteContent.fetchedData = fetchedData
 
+    // Build-specific: load extensions (secondary foundations via URL) BEFORE
+    // the pages expand, since one may name the records of a type it shows, and initPrerender, so the
+    // Website's FetcherDispatcher sees their routes.
+    const extensionSources = siteContent.config?.extensions
+    const loadedExtensions = []
+    if (extensionSources?.length) {
+      onProgress(`Loading ${extensionSources.length} extension(s)...`)
+      const projectRoot = join(siteDir, '..')
+      for (const ext of extensionSources) {
+        try {
+          const url = typeof ext === 'string' ? ext : ext.url
+          const extPath = resolveExtensionPath(url, distDir, projectRoot, siteContent.config?.base)
+          if (existsSync(extPath)) modules.share(dirname(extPath))
+          const extModule = await import(pathToFileURL(extPath).href)
+          loadedExtensions.push(extModule)
+          onProgress(`  Extension loaded: ${url}`)
+        } catch (err) {
+          onProgress(`  Warning: Extension failed to load: ${ext} (${err.message})`)
+        }
+      }
+    }
+
     // The pages as authored, each parametric page its template: what the sitemap reads, with the
     // record pages written from it (`./site/seo-files.js`).
     const authoredPages = siteContent.pages
@@ -1048,6 +1074,7 @@ async function prerenderPages(siteDir, options, modules) {
       siteContent.pages = expandDynamicPages(siteContent.pages, fetched, onProgress, undefined, {
         siteFetch: siteContent.config?.fetch ?? null,
         queries: siteContent.config?.queries ?? null,
+        foundations: [foundation, ...loadedExtensions],
       })
 
       // ⭐ AN EXPANDED PAGE ASKS FOR WHAT ITS ROUTE BINDS — its branch's view, a `deferred:`
@@ -1084,27 +1111,6 @@ async function prerenderPages(siteDir, options, modules) {
     // Load the HTML shell for this locale
     const shellPath = existsSync(htmlPath) ? htmlPath : join(distDir, 'index.html')
     const htmlShell = await readFile(shellPath, 'utf8')
-
-    // Build-specific: load extensions (secondary foundations via URL) BEFORE
-    // initPrerender so the Website's FetcherDispatcher sees their routes.
-    const extensionSources = siteContent.config?.extensions
-    const loadedExtensions = []
-    if (extensionSources?.length) {
-      onProgress(`Loading ${extensionSources.length} extension(s)...`)
-      const projectRoot = join(siteDir, '..')
-      for (const ext of extensionSources) {
-        try {
-          const url = typeof ext === 'string' ? ext : ext.url
-          const extPath = resolveExtensionPath(url, distDir, projectRoot, siteContent.config?.base)
-          if (existsSync(extPath)) modules.share(dirname(extPath))
-          const extModule = await import(pathToFileURL(extPath).href)
-          loadedExtensions.push(extModule)
-          onProgress(`  Extension loaded: ${url}`)
-        } catch (err) {
-          onProgress(`  Warning: Extension failed to load: ${ext} (${err.message})`)
-        }
-      }
-    }
 
     // Initialize the Uniweb runtime using the shared SSR module
     const uniweb = initPrerender(siteContent, foundation, loadedExtensions, { onProgress })

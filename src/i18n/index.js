@@ -32,6 +32,7 @@ import {
 } from './records.js'
 import { resolveDefaultLocale } from '@uniweb/core'
 import { compiledData, recordProjections } from '../site/record-projections.js'
+import { queryTitles } from '../site/queries-config.js'
 import { projectionFiles } from '../site/projections.js'
 
 // Free-form translation support
@@ -460,10 +461,11 @@ export async function buildLocalizedSite(siteRoot, options = {}) {
 
   const written = {}
   if (projections) {
+    const titles = await queryTitles(siteRoot, source.config?.queries)
     for (const [locale, { content: contentPath }] of Object.entries(content)) {
       const translated = JSON.parse(await readFile(contentPath, 'utf-8'))
       // The language's own records, where `buildLocalizedRecords` wrote them: `dist/<locale>/data/`.
-      const pages = await recordProjections(translated, { read: compiledData(join(outputDir, locale)), locale })
+      const pages = await recordProjections(translated, { read: compiledData(join(outputDir, locale)), titles, locale })
       const files = projectionFiles(translated, pages)
       for (const { fileName, source } of files) {
         const target = join(outputDir, fileName)

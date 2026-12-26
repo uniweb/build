@@ -54,6 +54,18 @@ describe('recordProjections', () => {
     expect(pages[1].markdown).toContain('The details, in depth.')
   })
 
+  test('a record is listed by what its data schema calls it, and its page\u2019s markdown says nothing of it', async () => {
+    const { content, dataRoot } = talksSite([{ $name: 'ada', first: 'Ada', last: 'Lovelace', abstract: 'On engines.' }])
+    const read = compiledData(dataRoot)
+    const named = await recordProjections(content, { read, locale: 'en', titles: { talks: (e) => `${e.first} ${e.last}` } })
+    expect(named.entries.map((entry) => entry.title)).toEqual(['Ada Lovelace'])
+    expect(named.pages[0].markdown).not.toContain('$title')
+    // CONTROL — with nothing to name it, by its file's name
+    const plain = await recordProjections(content, { read, locale: 'en' })
+    expect(plain.entries.map((entry) => entry.title)).toEqual(['ada'])
+    expect(plain.pages).toEqual(named.pages)
+  })
+
   // ⛔ Until 2026-11-22 every record in the compiled file was a page here, while the prerender
   // makes a page for each record of the query's set: the file holds every record its fixed `where`
   // selects, with the branch each sits in (`$branch`), and the runtime applies `scope` and `limit`.
