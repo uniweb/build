@@ -244,6 +244,7 @@ import { mergeTranslations } from '../i18n/merge.js'
 import { localesToBuild } from '../i18n/locales.js'
 import { dataBlockModels, NO_DATA_MODELS } from '../i18n/data-models.js'
 import { refuseSearchOption } from './search-declared.js'
+import { asyncHandler } from '../dev/async-handler.js'
 import { mountDevApi, forwardsDevBackend, devRecordsAddress, siteServiceNames } from '../dev/api-mount.js'
 import { mountDevRecords } from '../dev/records-mount.js'
 import { answerFromFiles } from '../dev/records-files.js'
@@ -957,7 +958,7 @@ export function siteContentPlugin(options = {}) {
       // it, and the runtime dropped the extension. Measured on the `extensions`
       // template.
       const warnedExtensions = new Set()
-      devServer.middlewares.use(async (req, res, next) => {
+      devServer.middlewares.use(asyncHandler(async (req, res, next) => {
         const declared = siteContent?.config?.extensions
         const named = Array.isArray(declared) && declared.length ? extensionNameOf(req.url, basePath) : null
         const entry =
@@ -1005,7 +1006,7 @@ export function siteContentPlugin(options = {}) {
         }
         res.statusCode = 404
         res.end()
-      })
+      }))
 
       // Watch for content changes in dev mode
       if (shouldWatch) {
@@ -1203,7 +1204,7 @@ export function siteContentPlugin(options = {}) {
       }
 
       // Serve content and SEO files
-      devServer.middlewares.use(async (req, res, next) => {
+      devServer.middlewares.use(asyncHandler(async (req, res, next) => {
         // Handle default locale site-content request
         if (req.url === `/${filename}`) {
           res.setHeader('Content-Type', 'application/json')
@@ -1282,7 +1283,7 @@ export function siteContentPlugin(options = {}) {
         }
 
         next()
-      })
+      }))
     },
 
     async transformIndexHtml(html, ctx) {

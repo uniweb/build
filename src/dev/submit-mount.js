@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import yaml from 'js-yaml'
 import { YAML_OPTIONS } from '../utils/yaml-schema.js'
 import { readServicesRequest } from '../uwx/services-request.js'
+import { asyncHandler } from './async-handler.js'
 
 /**
  * Where `uniweb dev` answers the site's `submit` service when site.yml asks its host for
@@ -61,7 +62,7 @@ export function mountDevSubmit(server, { root, base = '/', log = console.log } =
   const dir = join(root, DEV_SUBMISSIONS_DIR)
   const slotsOf = new Map() // submissionId → the manifest its create call sent, to name each upload
 
-  server.middlewares.use(async (req, res, next) => {
+  server.middlewares.use(asyncHandler(async (req, res, next) => {
     const path = withoutBase((req.url || '').split('?')[0], base)
     if (path !== prefix && !path.startsWith(`${prefix}/`)) return next()
 
@@ -77,7 +78,7 @@ export function mountDevSubmit(server, { root, base = '/', log = console.log } =
     try {
       bytes = await readBody(req)
     } catch {
-      return // the page left before its end: nobody to answer, and a rejection here ends the dev server
+      return // the page left before its end: nobody to answer
     }
 
     if (step === '') {
@@ -116,7 +117,7 @@ export function mountDevSubmit(server, { root, base = '/', log = console.log } =
     if (step === '/finalize') return reply(200, { ok: true })
 
     return reply(404, { error: `Nothing answers ${path} here.` })
-  })
+  }))
 
   log(`[dev-submit] taking the site's forms at ${prefix}; what they send is kept in ${DEV_SUBMISSIONS_DIR}/`)
   return prefix

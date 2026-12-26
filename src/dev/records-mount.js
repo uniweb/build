@@ -1,3 +1,4 @@
+import { asyncHandler } from './async-handler.js'
 import { mergeKey } from './records-merge.js'
 
 /** Where `uniweb dev` answers a site's records when a backend's records are merged in. */
@@ -41,11 +42,16 @@ export const DEV_RECORDS_ADDRESS = '/_records'
  * @returns {string} the address the payload offers, with its `{locale}` slot
  */
 export function mountDevRecords(server, { address, answerFiles, fetch: send = globalThis.fetch, log = console.log }) {
-  server.middlewares.use(async (req, res, next) => {
+  server.middlewares.use(asyncHandler(async (req, res, next) => {
     const url = (req.url || '').split('?')[0]
     const at = url.indexOf(`${DEV_RECORDS_ADDRESS}/`)
     if (at === -1 || (at > 0 && !url.slice(0, at).startsWith('/'))) return next()
-    const locale = decodeURIComponent(url.slice(at + DEV_RECORDS_ADDRESS.length + 1)).replace(/\/+$/, '')
+    let locale
+    try {
+      locale = decodeURIComponent(url.slice(at + DEV_RECORDS_ADDRESS.length + 1)).replace(/\/+$/, '')
+    } catch {
+      return next()
+    }
     if (!locale || locale.includes('/')) return next()
     if (req.method !== 'POST') return problem(res, 405, 'Method Not Allowed', 'A records question is a POST.')
 
@@ -111,7 +117,7 @@ export function mountDevRecords(server, { address, answerFiles, fetch: send = gl
     res.statusCode = 200
     res.setHeader('content-type', 'application/json')
     res.end(JSON.stringify(answer))
-  })
+  }))
 
   log(`[dev-records] ${DEV_RECORDS_ADDRESS}/{locale} answers the site's records: its files, with ${address}`)
   return `${DEV_RECORDS_ADDRESS}/{locale}`

@@ -20,9 +20,8 @@
  */
 
 /**
- * ⛔ Never rejects. Nothing awaits a dev server's handler, so a rejection there ends the process:
- * until 2026-12-25 one answer that broke off, or a browser that left while sending, stopped
- * `uniweb dev`.
+ * ⛔ Never rejects, so its caller can tell the page what happened. Until 2026-12-25 one answer that
+ * broke off, or a browser that left while sending, stopped `uniweb dev`.
  *
  * @param {import('node:http').IncomingMessage} req
  * @param {import('node:http').ServerResponse} res

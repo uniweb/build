@@ -17,6 +17,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { join, normalize, sep } from 'node:path'
 import { Readable, pipeline } from 'node:stream'
+import { asyncHandler } from '../dev/async-handler.js'
 
 const MEDIA_DESTINATIONS = new Set(['image', 'video', 'audio', 'track', 'font'])
 
@@ -30,7 +31,7 @@ export function previewMediaPlugin({ backend, siteRoot }) {
     apply: 'serve',
     configureServer(server) {
       // Registered before Vite's own middlewares, whose SPA fallback would answer first.
-      server.middlewares.use(async (req, res, next) => {
+      server.middlewares.use(asyncHandler(async (req, res, next) => {
         const pathname = mediaPath(req)
         if (!pathname) return next()
         const base = server.config.base || '/'
@@ -57,7 +58,7 @@ export function previewMediaPlugin({ backend, siteRoot }) {
         // ⛔ Never `.pipe(res)`: a file that breaks off partway is then an `error` nobody listens for,
         // which ends the dev server. `pipeline` ends this response alone, as the backend would have.
         pipeline(Readable.fromWeb(upstream.body), res, () => {})
-      })
+      }))
     }
   }
 }

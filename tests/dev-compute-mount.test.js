@@ -5,7 +5,7 @@
  * platform's runner does.
  */
 import { createHmac } from 'node:crypto'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createServer } from 'node:net'
@@ -84,6 +84,7 @@ describe('devComputeHandler', () => {
       [await s.call(`${DEV_COMPUTE_ADDRESS}/acme/grading/1/missing`), 404, 'function-not-found', null],
       [await s.call(`${DEV_COMPUTE_ADDRESS}/acme/nope/1/grade`), 404, 'function-not-found', null],
       [await s.call(`${DEV_COMPUTE_ADDRESS}/other/grading/1/grade`), 404, 'function-not-found', null],
+      [await s.call(`${DEV_COMPUTE_ADDRESS}/acme/%/1/grade`), 404, 'function-not-found', null],
       [await s.call(`${DEV_COMPUTE_ADDRESS}/acme/grading/1/grade`, { body: 'not json' }), 400, 'input-not-json', null],
       [await s.call(`${DEV_COMPUTE_ADDRESS}/acme/grading/1/grade`, { body: '[1]' }), 400, 'input-not-json', null],
       [await s.call(`${DEV_COMPUTE_ADDRESS}/acme/grading/1/grade`, { body: 'x'.repeat(1024 * 1024 + 1) }), 413, 'input-too-large', null],
@@ -314,6 +315,21 @@ describe('serveDevCompute — the runner on a server of its own', () => {
       expect([ok.status, await ok.json()]).toEqual([200, { points: 1, max: 1 }])
       const elsewhere = await fetch(`http://127.0.0.1:${port}/other`, { method: 'POST', body: '{}' })
       expect([elsewhere.status, elsewhere.headers.get('x-uniweb-error')]).toEqual([404, 'function-not-found'])
+    } finally {
+      await new Promise((done) => runner.close(done))
+    }
+  })
+
+  it('⛔ says a failure of its own, and answers the next call: it runs in the dev server’s process', async () => {
+    foundation({ 'compute/grading.js': GRADER })
+    symlinkSync(join(dir, 'nowhere.js'), join(dir, 'compute/gone.js'))
+    const { serveDevCompute } = await import('../src/dev/compute-mount.js')
+    const runner = await serveDevCompute({ foundationDir: dir, port: 0, log: () => {} })
+    const call = (name) => fetch(`http://127.0.0.1:${runner.address().port}${DEV_COMPUTE_ADDRESS}/acme/${name}/1/grade`, { method: 'POST', body: '{"answers":["b"]}' })
+    try {
+      const gone = await call('gone')
+      expect([gone.status, (await gone.json()).message]).toEqual([503, expect.stringMatching(/ENOENT/)])
+      expect((await call('grading')).status).toBe(200)
     } finally {
       await new Promise((done) => runner.close(done))
     }

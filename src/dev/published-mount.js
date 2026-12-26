@@ -1,4 +1,5 @@
 import { PUBLISHED_MOUNT } from '../site/published.js'
+import { asyncHandler } from './async-handler.js'
 import { forwardRequest, problem } from './forward.js'
 
 // Re-exported: it was first written here, for this mount.
@@ -37,7 +38,7 @@ export { firstPartyCookie } from './forward.js'
 export function mountPublished(server, { targets, site, base = '/', fetch: send = globalThis.fetch, log = console.log }) {
   const siteOrigin = new URL(site).origin
 
-  server.middlewares.use(async (req, res, next) => {
+  server.middlewares.use(asyncHandler(async (req, res, next) => {
     const url = withoutBase(req.url || '', base)
     if (!url.startsWith(`${PUBLISHED_MOUNT}/`)) return next()
     const after = url.slice(PUBLISHED_MOUNT.length + 1)
@@ -56,7 +57,7 @@ export function mountPublished(server, { targets, site, base = '/', fetch: send 
         ? problem(res, 502, 'Answer Cut Short', `${origin} broke off partway through its answer: ${why}`)
         : problem(res, 502, 'Published Site Unreachable', `Could not reach ${origin}: ${why}`)
     }
-  })
+  }))
 
   const names = Object.keys(targets)
   log(

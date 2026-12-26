@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import yaml from 'js-yaml'
 import { YAML_OPTIONS } from '../utils/yaml-schema.js'
+import { asyncHandler } from './async-handler.js'
 import { forwardRequest, problem } from './forward.js'
 
 /**
@@ -109,7 +110,7 @@ export function mountDevApi(server, { root }) {
   const address = devBackendAddress(spec)
   const prefix = DEV_API_ADDRESS
   const origin = new URL(address).origin
-  server.middlewares.use(async (req, res, next) => {
+  server.middlewares.use(asyncHandler(async (req, res, next) => {
     if (!req.url || (req.url !== prefix && !req.url.startsWith(`${prefix}/`) && !req.url.startsWith(`${prefix}?`))) return next()
     // `/_api/x` → `<address>/x`, `/_api?q` → `<address>?q`, `/_api` → `<address>`
     const sent = await forwardRequest(req, res, `${address}${req.url.slice(prefix.length)}`, { origin })
@@ -119,7 +120,7 @@ export function mountDevApi(server, { root }) {
         ? problem(res, 502, 'Answer Cut Short', `$devBackend: ${address} broke off partway through its answer (${why}).`)
         : problem(res, 502, 'Backend Unreachable', `$devBackend: could not reach ${address} (${why}). Is the backend running?`)
     }
-  })
+  }))
   console.log(`[dev-api] ${prefix}/* → ${address}`)
   return prefix
 }

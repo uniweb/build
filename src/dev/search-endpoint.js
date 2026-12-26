@@ -1,3 +1,5 @@
+import { asyncHandler } from './async-handler.js'
+
 /** Where `uniweb dev` answers a site's search when it is the site's host. */
 export const DEV_SEARCH_ADDRESS = '/_search'
 
@@ -18,13 +20,16 @@ export const DEV_SEARCH_ADDRESS = '/_search'
  * @returns {string} the address
  */
 export function mountDevSearch(server, { readIndex }) {
-  server.middlewares.use(async (req, res, next) => {
-    const url = new URL(req.url || '/', 'http://dev.local')
-    if (!url.pathname.endsWith(DEV_SEARCH_ADDRESS)) return next()
+  server.middlewares.use(asyncHandler(async (req, res, next) => {
+    // Every request comes through here, and `new URL` throws on some, `//` for one.
+    const url = req.url || ''
+    const at = url.indexOf('?')
+    if (!(at === -1 ? url : url.slice(0, at)).endsWith(DEV_SEARCH_ADDRESS)) return next()
     if (req.method !== 'GET' && req.method !== 'HEAD') return next()
-    const q = url.searchParams.get('q') || ''
-    const lang = url.searchParams.get('lang') || null
-    const limit = Math.max(1, Math.min(100, Number(url.searchParams.get('limit')) || 10))
+    const asked = new URLSearchParams(at === -1 ? '' : url.slice(at))
+    const q = asked.get('q') || ''
+    const lang = asked.get('lang') || null
+    const limit = Math.max(1, Math.min(100, Number(asked.get('limit')) || 10))
 
     let answer = { results: [], total: 0 }
     try {
@@ -44,6 +49,6 @@ export function mountDevSearch(server, { readIndex }) {
     res.statusCode = 200
     res.setHeader('content-type', 'application/json')
     res.end(JSON.stringify(answer))
-  })
+  }))
   return DEV_SEARCH_ADDRESS
 }

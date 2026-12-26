@@ -91,10 +91,15 @@ export function devComputeHandler({ foundationDir, keyFile = null, now = () => M
     const url = req.url || ''
     if (url !== prefix && !url.startsWith(`${prefix}/`)) return next()
     const path = url.slice(prefix.length).split('?')[0]
-    const parts = path.split('/').filter(Boolean).map(decodeURIComponent)
 
     if (req.method !== 'POST') return refuse(res, 405, 'method-not-allowed')
     // `{scope}/{name}/{version}/{export}`, the scope with or without its `@`.
+    let parts
+    try {
+      parts = path.split('/').filter(Boolean).map(decodeURIComponent)
+    } catch {
+      parts = [] // an address that doesn't decode names no function
+    }
     if (parts.length !== 4) return refuse(res, 404, 'function-not-found')
     const [scopePart, name, , exportName] = parts
     const ref = `@${scopePart.replace(/^@/, '')}/${name}`
@@ -103,7 +108,7 @@ export function devComputeHandler({ foundationDir, keyFile = null, now = () => M
     try {
       body = await readBody(req, LIMITS.inputBytes)
     } catch {
-      return // the engine left before its end: nobody to answer, and a rejection here ends the dev server
+      return // the engine left before its end: nobody to answer
     }
     if (body === null) return refuse(res, 413, 'input-too-large')
 
@@ -253,7 +258,11 @@ function refuse(res, status, error, message) {
  */
 export async function serveDevCompute({ foundationDir, keyFile = null, port, host = '127.0.0.1', log = console.log }) {
   const handler = devComputeHandler({ foundationDir, keyFile })
-  const server = createServer((req, res) => handler(req, res, () => refuse(res, 404, 'function-not-found')))
+  const server = createServer((req, res) =>
+    handler(req, res, () => refuse(res, 404, 'function-not-found'))
+      // Nothing awaits a handler, so what it threw would end the dev server.
+      .catch((err) => refuse(res, 503, 'runner-unavailable', err?.message))
+  )
   await new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen(port, host, resolve)

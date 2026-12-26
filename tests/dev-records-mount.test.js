@@ -9,6 +9,7 @@ import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mountDevRecords, DEV_RECORDS_ADDRESS } from '../src/dev/records-mount.js'
 import { answerFromFiles } from '../src/dev/records-files.js'
+import { mountDevSearch, DEV_SEARCH_ADDRESS } from '../src/dev/search-endpoint.js'
 import { devBackendParts, devRecordsAddress, siteServiceNames } from '../src/dev/api-mount.js'
 
 /** A stand-in backend on a real socket: answers each key from `answers`, and records what it was asked. */
@@ -152,6 +153,32 @@ describe('mountDevRecords', () => {
     expect((await ask('[1]')).status).toBe(400)
     expect((await ask({}, { method: 'GET' })).status).toBe(405)
     expect((await ask({}, { url: '/_recordsx/en' })).passed).toBe(true)
+    // A language that doesn't decode is none.
+    expect((await ask({}, { url: `${DEV_RECORDS_ADDRESS}/%` })).passed).toBe(true)
+  })
+})
+
+describe('mountDevSearch', () => {
+  async function get(url) {
+    const stack = []
+    const asked = []
+    mountDevSearch({ middlewares: { use: (fn) => stack.push(fn) } }, { readIndex: async (lang) => (asked.push(lang), { entries: [{ id: '/a', route: '/a', title: 'What? A page' }] }) })
+    const res = { statusCode: 0, setHeader() {}, end(b) { this.body = b } }
+    let passed = null
+    await stack[0]({ url, method: 'GET', headers: {} }, res, (err) => { passed = err ?? true })
+    return { status: res.statusCode, json: res.body ? JSON.parse(res.body) : null, passed, asked }
+  }
+
+  it('answers its own address from the index of the language asked, the question read whole', async () => {
+    const res = await get(`${DEV_SEARCH_ADDRESS}?q=what?&lang=fr&limit=5`)
+    expect([res.status, res.json.total, res.asked]).toEqual([200, 1, ['fr']])
+    expect((await get(`/docs${DEV_SEARCH_ADDRESS}?q=nothing-like-it`)).json).toEqual({ results: [], total: 0 })
+  })
+
+  it('⛔ passes every other address on, one no URL can hold included', async () => {
+    for (const url of ['/', '//', '/%', `${DEV_SEARCH_ADDRESS}x?q=a`, `/a?next=${DEV_SEARCH_ADDRESS}`]) {
+      expect(await get(url)).toMatchObject({ status: 0, passed: true })
+    }
   })
 })
 
