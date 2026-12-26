@@ -53,6 +53,14 @@ describe('collectSiteContent — publishLanguages filter', () => {
     expect(content.config).not.toHaveProperty('publishLanguages')
   })
 
+  it('⭐ an empty line in the list is left out, in dev and in a build', async () => {
+    // ⛔ Until 2026-12-26 it stayed in the payload, and the page failed to start on it.
+    const dir = await makeSite('name: Test\nlanguages:\n  - en\n  - fr\n  -\n')
+
+    expect((await collectSiteContent(dir)).config.languages).toEqual(['en', 'fr'])
+    expect((await collectSiteContent(dir, { dropUnpublished: true })).config.languages).toEqual(['en', 'fr'])
+  })
+
   it('absent publishLanguages = all declared publishable (back-compat)', async () => {
     const dir = await makeSite('name: Test\nlanguages: [en, fr]\n')
 

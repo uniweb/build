@@ -49,6 +49,7 @@ import { parseFrontmatter } from '../utils/frontmatter.js'
 import { noteSectionFile, rewriteFileLinks } from './file-links.js'
 import { valuesCutByComment } from '../utils/yaml-comment-trap.js'
 import { parseGrid } from '@uniweb/schemas/grid'
+import { namedLanguages } from '../i18n/locales.js'
 import { runtimeServicesConfig, refuseRetiredServiceKeys, refuseUnreadableServices } from '../uwx/services-request.js'
 import { readBlueprint, refuseUnreadableBlueprint, siteBlueprintChecks, refuseMisfitMappings } from '../uwx/blueprint.js'
 import { siteSelfScope } from '../uwx/self-scope.js'
@@ -3045,7 +3046,7 @@ export async function collectSiteContent(sitePath, options = {}) {
   const effectiveLanguages = Array.isArray(siteConfig.languages)
     ? publishFilterActive
       ? publishable
-      : siteConfig.languages
+      : namedLanguages(siteConfig.languages)
     : null
   const routeTranslations = buildRouteTranslations(pages, {
     defaultLocale,
@@ -3105,10 +3106,9 @@ export async function collectSiteContent(sitePath, options = {}) {
       defaultLanguage: defaultLocale,
       // On publish builds the embedded languages list is the publishable
       // intersection — a draft locale is indistinguishable from an
-      // undeclared one to visitors (no locale switcher entry).
-      ...(publishFilterActive && Array.isArray(siteConfig.languages)
-        ? { languages: publishable }
-        : {}),
+      // undeclared one to visitors (no locale switcher entry). Otherwise it is
+      // the list as written, less any entry that names no language.
+      ...(effectiveLanguages ? { languages: effectiveLanguages } : {}),
       // ⛔ `query:` IS THE SHORTHAND FOR `fetch:` AND BOTH LANES MUST READ IT.
       // This read `siteConfig.fetch` alone until 2026-09-09, so a site-level
       // shorthand reached a backend on the sync lane and was silently ignored on

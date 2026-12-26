@@ -93,7 +93,7 @@ import { warnOfDuplicatePageIds } from '../site/duplicate-page-ids.js'
 import { readKept, restoreKept, contextKey, loadLocaleTranslations, localizeScalar, localizeScalarList, localizeContentDoc, localesDir, isLocalizedContent, isProseMirrorDoc, plainTextTargets } from './locale-sync.js'
 import { unwrapLocalized } from './backfill.js'
 import { loadFreeformTranslation } from '../i18n/freeform.js'
-import { resolveLocaleList } from '../i18n/locales.js'
+import { namedLanguages, resolveLocaleList } from '../i18n/locales.js'
 import { translationContext, pageMetaContext, SITE_META_CONTEXT, blockElements, elementText, blockModels } from '../i18n/extract.js'
 import { documentSourceLocale } from './source-locale.js'
 import { splitOpenGraph, openGraphValue, seoBesideOpenGraph } from './open-graph.js'
@@ -1458,9 +1458,9 @@ function settingsNested(siteYml, { headHtml, themeYml, sourceLocale, translation
   // localized URLs with them. The pull does not write it back where the files already say it
   // (`siteContentDocumentToProject`). ⛔ Until 2026-09-26 only a declared list was sent, so the
   // `international` template, which declares none, sent no language but its source.
-  setIf(settings, 'languages', siteYml.languages ?? languages ?? undefined)
+  setIf(settings, 'languages', namedLanguages(siteYml.languages) ?? languages ?? undefined)
   setIf(settings, 'default_language', siteYml.defaultLanguage)
-  setIf(settings, 'publish_languages', siteYml.publishLanguages)
+  setIf(settings, 'publish_languages', namedLanguages(siteYml.publishLanguages))
 
   // SEO. ⛔ `seo` is SIX crawler/sitemap directives and one card field — `image`,
   // `ogTitle`, `ogDescription`, `noindex`, `canonical`, `changefreq`, `priority`

@@ -10,7 +10,7 @@
 // lane can use it without pulling in the rest of the i18n module.
 
 import { existsSync, readdirSync } from 'node:fs'
-import { normalizeLanguageList, resolveDefaultLocale } from '@uniweb/core/locale-config'
+import { isWildcardLanguages, normalizeLanguageList, resolveDefaultLocale } from '@uniweb/core/locale-config'
 
 // Files in the locales directory that are not a locale's translations.
 export const KEPT_FILE = '_kept.json'
@@ -67,20 +67,33 @@ export function availableLocales(localesPath) {
 /**
  * A site's locales, from its `languages:` and its locales directory.
  *
- * - `['es', 'fr']` → those, in that order (an entry may be `{ code, label }`), without one that names
- *   no code, an empty line say, which `validateLanguageConfig` warns is dropped
- * - `'*'`, a list holding `'*'`, or nothing → every locale the directory holds
+ * - `['es', 'fr']` → those, in that order (an entry may be `{ code, label }`), less any that names no
+ *   language (`namedLanguages`)
+ * - `'*'`, a list holding `'*'`, or one that names none → every locale the directory holds
  *
  * @param {string[]|string|undefined} configLocales - `site.yml::languages`
  * @param {string} localesPath
  * @returns {string[]}
  */
 export function resolveLocaleList(configLocales, localesPath) {
-  if (Array.isArray(configLocales) && configLocales.length > 0) {
-    if (configLocales.includes('*')) return availableLocales(localesPath)
-    return normalizeLanguageList(configLocales)
-  }
-  return availableLocales(localesPath)
+  const named = normalizeLanguageList(configLocales)
+  return named.length > 0 && !isWildcardLanguages(configLocales) ? named : availableLocales(localesPath)
+}
+
+/**
+ * A list of languages as a payload or a push carries it: as written, less any entry that names no
+ * language, an empty line in it say, which `validateLanguageConfig` warns is dropped. Anything that
+ * isn't a list is returned as it is.
+ *
+ * ⛔ Until 2026-12-26 the warning came and the entry stayed: a page under `uniweb dev` failed to start
+ * on it, and a build and a push stopped.
+ *
+ * @param {*} list - `site.yml::languages` or `publishLanguages`, as written
+ * @returns {*}
+ */
+export function namedLanguages(list) {
+  if (!Array.isArray(list)) return list
+  return list.filter((entry) => entry === '*' || normalizeLanguageList([entry]).length > 0)
 }
 
 /**

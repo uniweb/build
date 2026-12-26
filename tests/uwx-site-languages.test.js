@@ -46,6 +46,11 @@ describe('push — the site’s languages', () => {
     expect((await siteProjectToDocument(project({ languages: '[en, es]' }))).settings.languages).toEqual(['en', 'es'])
   })
 
+  it('⭐ an empty line in the list is not sent', async () => {
+    const { settings } = await siteProjectToDocument(project({ languages: '\n  - en\n  - es\n  -\npublishLanguages: [en, null]' }))
+    expect([settings.languages, settings.publish_languages]).toEqual([['en', 'es'], ['en']])
+  })
+
   it('a site with no translation files sends none', async () => {
     expect((await siteProjectToDocument(project({ locales: [] }))).settings.languages).toBeUndefined()
   })
