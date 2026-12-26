@@ -450,6 +450,23 @@ describe('⭐ a link a file writes as a file stays as the file wrote it', () => 
     expect(readFileSync(join(ROOT, 'docs-repo/guide/1-start.md'), 'utf8')).toBe('# Start\n\nBegin here, then go [back](../intro.md).\n')
   })
 
+  it("⭐ so does one to a heading of its own file by GitHub's anchor, which the push sends as the site's", async () => {
+    linkedDocs()
+    w('docs-repo/guide/2-next.md', "# Next\n\nSkip to [the end](#thats-all).\n\n## That's all\n\nDone.\n")
+    const before = snapshot()
+    const doc = await siteProjectToDocument(siteDir())
+    expect(JSON.stringify(at(doc, '/docs/guide/next').page_sections[0].content)).toContain('"href":"#that-s-all"')
+    pullInto(doc)
+    expect(changed(before, snapshot())).toEqual([])
+
+    const edited = await siteProjectToDocument(siteDir())
+    const next = at(edited, '/docs/guide/next').page_sections[0].content
+    const body = next.type === 'doc' ? next : next.en
+    body.content.find((n) => n.type === 'paragraph').content.unshift({ type: 'text', text: 'Or: ' })
+    pullInto(edited)
+    expect(readFileSync(join(ROOT, 'docs-repo/guide/2-next.md'), 'utf8')).toBe("# Next\n\nOr: Skip to [the end](#thats-all).\n\n## That's all\n\nDone.\n")
+  })
+
   it('a link the app adds to a page the file links by file is written as the file writes it; to another, as the app\'s page link', async () => {
     linkedDocs()
     const doc = await siteProjectToDocument(siteDir())

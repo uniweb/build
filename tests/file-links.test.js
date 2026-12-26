@@ -140,3 +140,30 @@ describe('pushed', () => {
     expect(hrefs(doc).slice(0, 3)).toEqual(['/docs/b', '/docs/sub/c', '/docs/b#it-doesn-t-matter'])
   })
 })
+
+describe('a link to a heading of its own file', () => {
+  const builtLinks = async (route) => {
+    const { pages } = await collectSiteContent(join(ROOT, 'site'))
+    return hrefs(pages.find((p) => p.route === route).sections[0].content)
+  }
+
+  it("takes GitHub's anchor or the site's, and leaves one no heading has, built and pushed alike", async () => {
+    w('mount/03-e.md', "# E\n\n[theirs](#it-doesnt--matter), [ours](#it-doesn-t-matter), [elsewhere](#here).\n\n## It doesn't — matter\n")
+    const links = ['#it-doesn-t-matter', '#it-doesn-t-matter', '#here']
+    expect(await builtLinks('/docs/e')).toEqual(links)
+    const document = await siteProjectToDocument(join(ROOT, 'site'))
+    const e = document.pages.find((p) => p.$id === 'docs').$children.find((p) => p.$id === 'e')
+    expect(hrefs(e.page_sections[0].content.en)).toEqual(links)
+    expect(said().some((m) => m.includes('#here'))).toBe(false)
+  })
+
+  it('stays as written where a heading of the page has that id already', async () => {
+    // GitHub's anchor for "It's" is `its`, which on the site is the id of the heading "Its".
+    w('mount/03-e.md', "# E\n\n[to the second](#its).\n\n## It's\n\n## Its\n")
+    expect(await builtLinks('/docs/e')).toEqual(['#its'])
+    // A page of several files: the id is a heading's of another one.
+    w('site/pages/about/1-one.md', "# One\n\n[down the page](#whats-new).\n\n## What's new\n")
+    w('site/pages/about/2-two.md', '# Two\n\n## Whats new\n')
+    expect(await builtLinks('/about')).toEqual(['#whats-new'])
+  })
+})

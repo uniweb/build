@@ -13,7 +13,9 @@
  *
  * The anchor is translated too. A link written for GitHub names GitHub's anchor for a heading, and a
  * page's heading has its own (`headingId`, `@uniweb/kit`): "it doesn't — matter" is
- * `it-doesnt--matter` on one and `it-doesn-t-matter` on the other.
+ * `it-doesnt--matter` on one and `it-doesn-t-matter` on the other. So is the anchor of a link to a
+ * heading of the same file, `#it-doesnt--matter`. ⛔ Until 2026-12-26 only a link naming a file was
+ * read, so 47 of the 230 same-page links in the framework's own docs went nowhere once published.
  *
  * ⭐ AND A PULL PUTS EACH ONE BACK AS THE FILE WROTE IT (`fileLinksIn`). ⛔ Until 2026-11-04 a pull wrote
  * the backend's page link into the file in its place, so every file of a docs folder linking another
@@ -166,7 +168,8 @@ function rewriteDoc(node, rewrite) {
  *
  * @param {Array<{ route: string, files: Array<{ file: string, id: string|null, content: object, top?: boolean }> }>} pages
  *   — `top: false` for a child section's file, which the page doesn't number
- * @returns {Map<string, { route: string, section: string|null, anchors: Map<string, string> }>}
+ * @returns {Map<string, { route: string, section: string|null, anchors: Map<string, string>, ids: Set<string> }>}
+ *   — `ids`, every heading's id on the page, whichever of its files holds it
  */
 export function fileLinkTargets(pages) {
   const files = new Map()
@@ -176,14 +179,17 @@ export function fileLinkTargets(pages) {
     // have the anchors their text gives, as kit gives them.
     const numbered = held.map(({ content, top }) => (top === false ? [] : numberedIn(content)))
     const onPage = numberAnchors(numbered.flat().map((node) => ({ authored: node.attrs?.id || null, text: textOf(node) })))
+    const ids = new Set()
     let at = 0
     held.forEach(({ file, id, content, top }, i) => {
       const mine =
         top === false
           ? numberedIn(content).map((node) => node.attrs?.id || siteAnchor(textOf(node)))
           : onPage.slice(at, (at += numbered[i].length))
+      const anchors = anchorsOf(content, mine)
+      for (const own of anchors.values()) ids.add(own)
       // A page of several files: this file is a section of it, with an anchor of its own.
-      files.set(real(file), { route, section: held.length > 1 ? id || null : null, anchors: anchorsOf(content, mine) })
+      files.set(real(file), { route, section: held.length > 1 ? id || null : null, anchors, ids })
     })
   }
   return files
@@ -199,6 +205,7 @@ export function fileLinkTargets(pages) {
  * @returns {{ href: string, missing: 'file'|'anchor'|null }|null}
  */
 export function pageLinkFor(href, from, files) {
+  if (href.startsWith('#')) return ownHeadingLink(href, files.get(real(from)))
   const link = FILE_LINK.exec(href)
   if (!link) return null
   const target = files.get(real(resolve(dirname(from), decode(link[1]))))
@@ -209,7 +216,20 @@ export function pageLinkFor(href, from, files) {
 }
 
 /**
- * Rewrites every link written as a file, in the sections of a site's pages. Mutates the sections.
+ * A link to a heading of the file it is written in, where the heading's id on the page is not the one
+ * written. A site's author writes `#setup` too, for any element of the page, so one that is a heading's
+ * id as written stays, and so does one that is no heading's of this file, which nothing here can judge.
+ */
+function ownHeadingLink(href, here) {
+  const name = decode(href.slice(1))
+  if (!here || here.ids.has(name)) return null
+  const id = here.anchors.get(name)
+  return id ? { href: `#${id}`, missing: null } : null
+}
+
+/**
+ * Rewrites every link written as a file, in the sections of a site's pages, and each to a heading of its
+ * own file that names GitHub's anchor for it. Mutates the sections.
  *
  * @param {Array<{ route: string, sections: Array<object> }>} pages - each page's route and sections,
  *   a section holding its document at `content`, with `stableId` or `$id`
