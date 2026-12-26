@@ -11,6 +11,8 @@
  *   '@std/name'      → the shared standard schemas, shipped in the framework's
  *                      `@uniweb/schemas` package (resolved from the FOUNDATION's
  *                      node_modules)
+ *   '@academic/name' → the standard schemas for academic institutions, shipped in
+ *                      the same package and resolved the same way
  *   '@org/name'      → an org's own schemas: the package of this workspace, or the
  *                      library this foundation bundles, whose name or `uniweb.scope`
  *                      gives the scope and that defines `name` (a foundation's own
@@ -49,6 +51,7 @@ import { join, resolve, isAbsolute, extname, basename } from 'node:path'
 import { dataRefOf } from '@uniweb/core/data-keys'
 import { SYSTEM_RECORD_SCHEMAS } from '@uniweb/schemas/system'
 import { BACKEND_MODELS, isBackendModel } from './backend-models.js'
+import { STANDARD_PACKAGE, standardSet } from './standard-scopes.js'
 import { assertOptionsTargets, assertI18nPaths } from './uwx/data-schema.js'
 import { pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
@@ -77,13 +80,12 @@ export {
   collectNestedRefs,
 } from '@uniweb/schemas/format'
 
-// Scope → schema package resolution. The shared standard schemas are referenced
-// under '@std' but ship in the framework's '@uniweb/schemas' package; every
-// other '@org' maps by convention to that org's own '@org/schemas' package, so a
-// team can define org-scoped schemas once (a workspace package) and share them
-// across foundations — locally, with no backend. '@uniweb' is reserved for the
-// platform system namespace and is never a data-schema source.
-const SCOPE_PACKAGE = { std: '@uniweb/schemas' }
+// Scope → schema package resolution. The standard schemas, '@std' and '@academic',
+// ship in the framework's '@uniweb/schemas' package, each set at an entry of its own
+// (`./standard-scopes.js`); every other '@org' maps by convention to that org's own
+// '@org/schemas' package, so a team can define org-scoped schemas once (a workspace
+// package) and share them across foundations — locally, with no backend. '@uniweb' is
+// reserved for the platform system namespace and is never a data-schema source.
 
 /**
  * The `code` of the error a ref raises when nothing this foundation reads defines it — the
@@ -93,7 +95,7 @@ const SCOPE_PACKAGE = { std: '@uniweb/schemas' }
  */
 export const SCHEMA_NOT_FOUND = 'SCHEMA_NOT_FOUND'
 const RESERVED_SYSTEM_SCOPE = 'uniweb'
-const packageForScope = (scope) => SCOPE_PACKAGE[scope] ?? `@${scope}/schemas`
+const packageForScope = (scope) => standardSet(scope)?.entry ?? `@${scope}/schemas`
 
 /**
  * A NAMED data schema — a `schemas/` file, `@std/<name>`, `@org/<name>` — validated and
@@ -315,11 +317,12 @@ export async function resolveSchemaRef(ref, { srcDir, aliases }) {
   if (inWorkspace.length === 1) return normalizeNamedSchema(await loadSchemaFile(inWorkspace[0]), ref)
 
   // Every other scope is an org namespace, and an installed package of that org's defines `name`: in
-  // its `schemas/`, or for '@org/schemas' in what its entry exports (the standards live under '@std',
-  // which ships in '@uniweb/schemas'). Resolved from the foundation's node_modules, so each foundation
-  // can pin its own version, and a shared package needs no backend.
+  // its `schemas/`, or for '@org/schemas' in what its entry exports (the standards, '@std' and
+  // '@academic', ship in '@uniweb/schemas'). Resolved from the foundation's node_modules, so each
+  // foundation can pin its own version, and a shared package needs no backend.
   const pkg = packageForScope(scope)
-  if (pkg !== SCOPE_PACKAGE.std) {
+  const standard = standardSet(scope)
+  if (!standard) {
     const installed = await installedTypeFiles(`@${scope}/${name}`, srcDir)
     if (installed.length > 1) {
       throw new Error(
@@ -344,7 +347,7 @@ export async function resolveSchemaRef(ref, { srcDir, aliases }) {
       )
     }
   }
-  const schema = await resolveScopedSchema(pkg, name, srcDir)
+  const schema = await resolveScopedSchema(pkg, name, srcDir, standard)
   if (!schema) {
     throw new Error(`Unknown data schema '${ref}': '${pkg}' exports no schema named '${name}'.`)
   }
@@ -412,19 +415,23 @@ export async function buildDataSchemaMap(refs, { srcDir }) {
  * Names only, no uuids; normalization only (no lowering to any storage model).
  * Each schema is validated, so a malformed one throws a clear error before publish.
  *
+ * ⭐ `@uniweb/schemas` HOLDS A SET FOR EACH STANDARD SCOPE, so which of its schemas are registered is
+ * the scope's to say: under `@academic`, the academic ones alone.
+ *
  * @param {string} packageDir - the schemas package root.
+ * @param {{ scope?: string|null }} [options] - the bare scope they are registered under (`academic`).
  * @returns {Promise<Record<string, object>>} `{ '@/<name>': normalizedSchema }`
  */
-export async function collectStandaloneSchemas(packageDir) {
+export async function collectStandaloneSchemas(packageDir, { scope = null } = {}) {
   const dir = join(packageDir, 'schemas')
   if (schemaFilesIn(dir).length > 0) return collectSchemasFromDir(dir)
-  return collectSchemasFromExports(packageDir)
+  return collectSchemasFromExports(packageDir, scope)
 }
 
 // Source 2: a package whose entry exports schemas. Mirrors how a foundation
 // consumes an `@org/schemas` package (getSchema / schemas / default), plus
 // `getSchemaNames()` for enumeration. Returns `{}` when the package exports none.
-async function collectSchemasFromExports(packageDir) {
+async function collectSchemasFromExports(packageDir, scope) {
   const pkgPath = join(packageDir, 'package.json')
   if (!existsSync(pkgPath)) return {}
   let pkg
@@ -433,7 +440,8 @@ async function collectSchemasFromExports(packageDir) {
   } catch {
     return {}
   }
-  const entry = resolvePackageEntryFile(packageDir, pkg)
+  const set = pkg.name === STANDARD_PACKAGE ? standardSet(scope) : null
+  const entry = resolvePackageEntryFile(packageDir, pkg, set ? `.${set.entry.slice(STANDARD_PACKAGE.length)}` : '.')
   if (!entry || !existsSync(entry)) return {}
 
   let mod
@@ -509,8 +517,10 @@ export function ownSchemaFiles(srcDir) {
 
 // Resolve a package's module entry FILE (absolute) from its package.json —
 // `exports['.']` (string or a conditional import/default/node), else `main`, else
-// `index.js`. Loads a schemas package's own exports without self-resolution.
-function resolvePackageEntryFile(packageDir, pkg) {
+// `index.js`. Loads a schemas package's own exports without self-resolution. Another
+// `subpath` is what `exports` gives for it, or null.
+function resolvePackageEntryFile(packageDir, pkg, subpath = '.') {
+  if (subpath !== '.') return typeof pkg.exports?.[subpath] === 'string' ? join(packageDir, pkg.exports[subpath]) : null
   let entry = typeof pkg.main === 'string' ? pkg.main : null
   const exp = pkg.exports
   if (exp) {
@@ -670,12 +680,13 @@ async function loadSchemaFile(filePath) {
  * `@org/schemas` is genuinely third-party — we cannot know it exists — so a
  * foundation that references one must declare it.
  *
- * ⭐ `@std` IS THE ONE EXCEPTION, BECAUSE IT IS OURS. It ships in
- * `@uniweb/schemas`, a framework package `@uniweb/build` already depends on and
- * imports directly (the `@uniweb/schemas/format` import at the top of this
- * file). Requiring a foundation author to install a package the tool doing the
- * resolution is already carrying is a requirement with nothing behind it, so
- * when the foundation has no copy we fall back to ours.
+ * ⭐ THE STANDARD SETS ARE THE ONE EXCEPTION, BECAUSE THEY ARE OURS. `@std` and
+ * `@academic` ship in `@uniweb/schemas`, a framework package `@uniweb/build`
+ * already depends on and imports directly (the `@uniweb/schemas/format` import at
+ * the top of this file). Requiring a foundation author to install a package the
+ * tool doing the resolution is already carrying is a requirement with nothing
+ * behind it, so when the foundation has no copy we fall back to ours — or when its
+ * copy is older than the set it names, which that copy has no entry for.
  *
  * ⚠️ A FALLBACK, NOT A REDIRECT. A foundation that declares `@uniweb/schemas`
  * in its package.json still gets its own — pinning and vendoring keep working —
@@ -695,16 +706,14 @@ async function loadSchemaFile(filePath) {
  * asking. Answering it with silence would turn a missing package into a schema
  * that merely appears not to exist.
  */
-async function resolveScopedSchema(pkg, name, srcDir) {
-  if (pkg === SCOPE_PACKAGE.std && !declaresPackage(srcDir, pkg)) {
-    return readNamedSchema(await loadOwnStandardSchemas(pkg), name)
-  }
+async function resolveScopedSchema(pkg, name, srcDir, standard) {
+  if (standard && !declaresPackage(srcDir, STANDARD_PACKAGE)) return readNamedSchema(standard.own, name)
   const req = createRequire(join(srcDir, 'package.json'))
   let entry
   try {
     entry = req.resolve(pkg)
   } catch {
-    if (pkg === SCOPE_PACKAGE.std) return readNamedSchema(await loadOwnStandardSchemas(pkg), name)
+    if (standard) return readNamedSchema(standard.own, name)
     throw new Error(
       `'${pkg}' is not installed in this foundation, but a schema ref needs it. ` +
         `Add '${pkg}' to the foundation's devDependencies to resolve those refs ` +
@@ -731,26 +740,4 @@ function declaresPackage(srcDir, pkg) {
 function readNamedSchema(mod, name) {
   if (typeof mod.getSchema === 'function') return mod.getSchema(name)
   return mod.schemas?.[name] ?? mod.default?.[name]
-}
-
-/**
- * The build's own copy of the standard schemas — the `@std` fallback above.
- *
- * Imported by bare specifier so it resolves from THIS module's context, i.e.
- * `@uniweb/build`'s own dependency rather than the foundation's. It cannot
- * realistically be missing: this file statically imports `@uniweb/schemas/format`,
- * so the module would not have loaded. Throwing anyway, with the reason, beats
- * returning undefined and having the caller report it as "exports no schema
- * named X" — which would name the wrong problem.
- */
-async function loadOwnStandardSchemas(pkg) {
-  try {
-    return await import('@uniweb/schemas')
-  } catch (err) {
-    throw new Error(
-      `'${pkg}' is not installed in this foundation, and @uniweb/build's own copy could not ` +
-        `be loaded either (${err.message}). Reinstall @uniweb/build; if the install omitted ` +
-        `optional or otherwise-skippable packages, run it again without that flag.`
-    )
-  }
 }

@@ -78,6 +78,7 @@ import { collectNestedRefs } from '@uniweb/schemas/format'
 import { labelIn } from './entry-label.js'
 import { fileRecordValue, makeFilePreview } from './file-records.js'
 import { warnOutsideVocabulary } from './vocabulary-warnings.js'
+import { inStandardScope } from '../standard-scopes.js'
 import { markdownToProseMirror } from '@uniweb/content-reader'
 
 /**
@@ -694,7 +695,7 @@ async function warnUnsendable(notes, siteDir) {
   if (notes.size === 0) return
   let scope
   for (const [where, { ref, undeclared, strandedBody }] of notes) {
-    if (scope === undefined && !ownsType(ref, null) && !String(ref).startsWith('@std/')) scope = (await siteSelfScope(siteDir).catch(() => null)) ?? null
+    if (scope === undefined && !ownsType(ref, null) && !inStandardScope(ref)) scope = (await siteSelfScope(siteDir).catch(() => null)) ?? null
     const owned = ownsType(ref, scope ?? null)
     const parts = []
     if (undeclared.length) {

@@ -35,7 +35,7 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import yaml from 'js-yaml'
-import { isStandardSchema } from '@uniweb/schemas'
+import { isStandardRef } from '../standard-scopes.js'
 import { YAML_OPTIONS } from '../utils/yaml-schema.js'
 import { detectFoundationType, parseCatalogRef } from '../site/foundation-ref.js'
 import { readFoundationName } from '../schema.js'
@@ -74,7 +74,7 @@ export function bareOrg(scope) {
  * two records and the next push was refused. So `x` is written back as `@/x` only
  * when it is the foundation's own: one of `own`, the names its declarations define
  * (`ownSchemaNames`) — or, when those cannot be read here (its foundation is not in
- * this project, as after a clone), any name that is not a standard schema of `@std`.
+ * this project, as after a clone), any name that is not a standard schema of that scope.
  *
  * A model scoped to ANY OTHER scope is left alone: it genuinely is that org's, and
  * `@/` would be a lie.
@@ -89,7 +89,7 @@ export function unresolveSelfScope(ref, scope, own = null) {
   const handle = bareOrg(scope)
   if (typeof ref !== 'string' || !handle || !ref.startsWith(`@${handle}/`)) return ref
   const name = ref.slice(handle.length + 2)
-  const isOwn = own ? own.has(name) : !(handle === 'std' && isStandardSchema(name))
+  const isOwn = own ? own.has(name) : !isStandardRef(ref)
   return isOwn ? `@/${name}` : ref
 }
 

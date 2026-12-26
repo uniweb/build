@@ -10,6 +10,7 @@
  * site's own. ⛔ Until 2026-11-11 the push said "Declare it in the schema" for every type, which
  * nobody whose records are `@std/testimonial` can do.
  */
+import { inStandardScope } from '../standard-scopes.js'
 
 /**
  * Whether the site's foundation defines a type, and so can declare a field on it.
@@ -39,7 +40,7 @@ export function ownsType(type, scope) {
 export function undeclaredAdvice({ type, owned, declared = [], count = 1 }) {
   const it = count === 1 ? 'it' : 'them'
   if (owned) return `Declare ${it} in the schema, or remove ${it}.`
-  const which = type.startsWith('@std/') ? `${type} is a standard type` : `${type} is defined outside this site's foundation`
+  const which = inStandardScope(type) ? `${type} is a standard type` : `${type} is defined outside this site's foundation`
   const values = count === 1 ? 'the value' : 'the values'
   const has = declared.length ? ` It has ${listOf(declared)}: move ${values} into one of those,` : ''
   return (

@@ -42,6 +42,7 @@ import { defaultSectionType } from '@uniweb/core/section-type'
 import { refuseQueryRoute, refuseLimit, refuseFilter } from './data-fetcher.js'
 import { readFile } from 'node:fs/promises'
 import yaml from 'js-yaml'
+import { inStandardScope } from '../standard-scopes.js'
 import { YAML_OPTIONS } from '../utils/yaml-schema.js'
 import { dataKeyTypes } from '../uwx/data-key-types.js'
 import { siteSelfScope } from '../uwx/self-scope.js'
@@ -452,7 +453,7 @@ export async function resolveRecordSchemas(siteRoot, refs, opts = {}) {
   const srcDir = localFoundationSrcDir(siteRoot, siteYml)
   let scope // the foundation's, read once, when a foundation-relative ref needs it
   for (const ref of wanted) {
-    if (!srcDir && !ref.startsWith('@std/') && !isSystemRecordRef(ref)) continue
+    if (!srcDir && !inStandardScope(ref) && !isSystemRecordRef(ref)) continue
     try {
       Object.assign(schemas, await buildDataSchemaMap([ref], { srcDir: srcDir ?? siteRoot }))
     } catch (err) {
