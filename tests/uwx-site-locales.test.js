@@ -54,4 +54,11 @@ describe('resolveLocaleList — the one rule', () => {
     const root = site(null)
     expect(resolveLocaleList(undefined, join(root, 'locales'))).toEqual(['es', 'fr'])
   })
+
+  it('⭐ drops an empty line under `languages:`, as the warning about it says', async () => {
+    // ⛔ Until 2026-12-26 the warning came, and then a build and a push stopped on the entry.
+    const root = site('languages:\n  - en\n  - es\n  -')
+    expect(resolveLocaleList(['en', 'es', null], join(root, 'locales'))).toEqual(['en', 'es'])
+    expect(await homeTitle(root)).toEqual({ en: 'Home', es: 'Inicio' })
+  })
 })

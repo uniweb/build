@@ -67,7 +67,8 @@ export function availableLocales(localesPath) {
 /**
  * A site's locales, from its `languages:` and its locales directory.
  *
- * - `['es', 'fr']` → those, as written (an entry may be `{ code, label }`)
+ * - `['es', 'fr']` → those, in that order (an entry may be `{ code, label }`), without one that names
+ *   no code, an empty line say, which `validateLanguageConfig` warns is dropped
  * - `'*'`, a list holding `'*'`, or nothing → every locale the directory holds
  *
  * @param {string[]|string|undefined} configLocales - `site.yml::languages`
@@ -77,7 +78,7 @@ export function availableLocales(localesPath) {
 export function resolveLocaleList(configLocales, localesPath) {
   if (Array.isArray(configLocales) && configLocales.length > 0) {
     if (configLocales.includes('*')) return availableLocales(localesPath)
-    return configLocales.map((l) => (typeof l === 'string' ? l : l.code))
+    return normalizeLanguageList(configLocales)
   }
   return availableLocales(localesPath)
 }
