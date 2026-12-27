@@ -9,19 +9,75 @@
  * section types declare, so it writes what each says into the entry, `default.previews`, and core calls it
  * (`previewFor`, `@uniweb/core/data-keys`) without knowing how a title is made.
  *
- * **Only a schema that declares `preview` has a function,** and a part it leaves out goes by core's own rule
- * on the names such a field usually has (`applyRecordHead`, `@uniweb/core/route-match`). So a foundation
- * whose types all go by those carries nothing for this.
+ * ⭐ An entity with no line of its own is described by the first words of its body, whether or not its type
+ * declares a `preview` [Diego, 2026-12-27]. A synced site derives no excerpt, so until then the page about
+ * an article with none was described by the site's own words.
+ *
+ * **Only a type that declares `preview`, or that has a longer text, has a function.** A title or a picture it
+ * says nothing of goes by core's own rule on the names such a field usually has (`applyRecordHead`,
+ * `@uniweb/core/route-match`); its line is the function's alone, which reads those names too. So a
+ * foundation whose types all go by them carries nothing for this.
  *
  * ⛔ In uniweb 1.44.18 to 1.44.20 only the title was said, as a key of its own (`title:`, `default.titles`).
  *
  * @module
  */
 
-import { briefPath, briefSection } from '@uniweb/schemas/conform'
+import { briefPath, briefSection, contentBodyField } from '@uniweb/schemas/conform'
 import { dataRefOf } from '@uniweb/core/data-keys'
 import { collectSchemaRefs, ownSchemaRefs, resolveSchemaRef, loadSchemaAliases } from '../resolve-data-schema.js'
 import { isBackendModel } from '../backend-models.js'
+import { isContentBodyField } from '../uwx/data-schema.js'
+
+/**
+ * THE FIRST WORDS OF A LONGER TEXT, as one line of plain text of at most 160 characters, cut at a word: what
+ * describes an entity when nobody wrote a short line for it.
+ *
+ * Its paragraphs alone, in order. A heading, a list, a quote, a table, a block of code or a rule is passed
+ * over, and so is a picture, or an inset, inside a paragraph: run together, a list's items read as one
+ * broken sentence. A text with no paragraph has no opening.
+ *
+ * The text is a rich-text document, or Markdown source, as its field keeps it. The document is read as it
+ * is. Markdown is read by three patterns, since a page has no parser for it: the blocks that are no
+ * paragraph; then a picture, a link, a span and emphasis, from the innermost out, until nothing changes;
+ * then a backslash before what it escapes, and the ticks of code. ⭐ Held to the real reader
+ * (`@uniweb/content-reader`): the two gave the same line for each of the 2,742 longer texts in the records of
+ * our sites, and for 98% of 44,000 taken from every Markdown file we had, technical docs among them
+ * (measured 2026-12-27; `tests/entity-previews.test.js` holds the cases). What it doesn't read is what a bio
+ * or a description seldom holds: a footnote's or a reference's address, HTML, strikethrough.
+ *
+ * ⛔ No look-behind in a pattern: Safari before 16.4 refuses the whole file that holds one, and this is in
+ * the foundation's entry. ⛔ And only the first 5,000 characters go past the first pattern, enough to find
+ * 160: the second takes the square of a hostile text's length (300 KB of one mark: 9 ms, and minutes
+ * without it), in every page a host renders with it.
+ *
+ * ⚠️ Written into a foundation's entry as text (`previewsSource`), so it uses nothing from outside itself.
+ *
+ * @param {string|Object|null|undefined} value - Markdown source, or a ProseMirror document
+ * @returns {string} `''` for anything else
+ */
+export function openingOf(value) {
+  let said
+  if (typeof value === 'string') {
+    said = value
+      .replace(/<br ?\/?>|^ *(?:```[^]*?^ *```.*|#.*|[-*_]{3,}|(?:[-*+] |\d+[.)] |[<>|])(?:.+\n)*.*)$/gm, '\n')
+      .slice(0, 5000)
+    const plain = (all, image, link, strong, slant) => (image ? '' : (link ?? strong ?? slant ?? all))
+    let was
+    do {
+      was = said
+      said = was.replace(
+        /\\.|(!?)\[([^[\]]*)\](?:\((?:[^()]|\([^)]*\))*\)|\{[^}]*\})+|\*+([^\s*](?:[^*]*[^\s*])?)\*+|\b_+([^\s_](?:[^_]*[^\s_])?)_+\b/g,
+        plain
+      )
+    } while (said !== was)
+    said = said.replace(/\\([\W_])|`+/g, '$1')
+  } else {
+    const nodes = [].concat(value?.content || []).flatMap((block) => (block?.type === 'paragraph' ? [...(block.content || []), {}] : []))
+    said = nodes.map((node) => node?.text ?? node?.attrs?.latex ?? ' ').join('')
+  }
+  return said.replace(/\s+/g, ' ').trim().replace(/^(?=.{161})(.{110,159}(?= )|.{159}).*/u, '$1…')
+}
 
 /**
  * The function that previews an entity. Its `title` is the text of the title's fields, in order, joined by
@@ -33,16 +89,26 @@ import { isBackendModel } from '../backend-models.js'
  * passed over. ⛔ In uniweb 1.44.18 the section was asked for first, and a card with a text field of the
  * section's own name, such as a law case's `brief`, was read as that text and had no title.
  *
+ * A longer text is named by its path, a list (`['bio']`, or `['body', 'content']` in a section of its own,
+ * which only an entity held whole has), and gives its first words (`opening`: `openingOf`).
+ *
  * A picture is held as its address, or as a file's details, `{ url, mime, size }`.
  *
  * ⚠️ Written into a foundation's entry as text (`previewsSource`), so it uses nothing from outside itself.
  */
-export function previewOf(brief, parts) {
+export function previewOf(brief, parts, opening) {
   const text = (value) => (typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '')
   const picture = (value) => text(value?.url ?? value?.src ?? value)
+  const at = (path, from) => path.reduce((held, name) => held?.[name], from)
   return (entity) => {
-    const section = brief.reduce((held, name) => held?.[name], entity)
-    const read = (part, as) => (parts[part] || []).map((field) => as(entity[field]) || as(section?.[field])).filter(Boolean)
+    const section = at(brief, entity)
+    const read = (part, as) =>
+      (parts[part] || [])
+        .map((field) => {
+          const [path, to] = typeof field === 'string' ? [[field], as] : [field, opening]
+          return to(at(path, entity)) || to(at(path, section))
+        })
+        .filter(Boolean)
     return {
       title: read('title', text).join(' '),
       description: read('description', text)[0],
@@ -52,18 +118,43 @@ export function previewOf(brief, parts) {
   }
 }
 
-/** What `previewOf` takes for a normalized schema, or null for one that declares no preview. */
-function previewArgs(schema) {
-  return schema?.preview ? [briefPath(schema), schema.preview] : null
+/**
+ * What describes an entity of a normalized schema, in order: the fields its `preview` names, else the usual
+ * ones it has (`description`, `excerpt`), one written as a line before a longer text; then its body, the
+ * field a record's Markdown body fills (`contentBodyField`). A line is its field's name, and a longer text
+ * its path, from the brief or from the entity.
+ */
+function describedBy(schema) {
+  const fields = briefSection(schema)?.fields ?? {}
+  const long = (name) => isContentBodyField(fields[name])
+  const usual = ['description', 'excerpt'].filter((name) => fields[name])
+  const named = schema.preview?.description ?? [...usual.filter((name) => !long(name)), ...usual.filter(long)]
+  const body = contentBodyField(schema)
+  const texts = named.map((name) => (long(name) ? [name] : name))
+  if (body?.section) texts.push([body.section, body.key])
+  else if (body && !named.includes(body.key)) texts.push([body.key])
+  return texts
 }
 
 /**
- * The function that previews an entity of a normalized schema, or null when the schema declares none.
+ * What `previewOf` takes for a normalized schema, or null for one that needs no function: it declares no
+ * preview and has no longer text, so core's own rule does. Nor has a type marked `linkable: false`, such as
+ * a menu, which has no page.
+ */
+function previewArgs(schema) {
+  if (!schema) return null
+  const description = describedBy(schema)
+  if (!schema.preview && (schema.linkable === false || !description.some(Array.isArray))) return null
+  return [briefPath(schema), { ...schema.preview, ...(description.length > 0 && { description }) }]
+}
+
+/**
+ * The function that previews an entity of a normalized schema, or null when it needs none.
  * For the build's own use, where it holds the schema: a static site's search index and `llms.txt`.
  */
 export function schemaPreview(schema) {
   const args = previewArgs(schema)
-  return args && previewOf(...args)
+  return args && previewOf(...args, openingOf)
 }
 
 /**
@@ -93,8 +184,8 @@ async function previewArgsOf(ref, srcDir, aliases) {
 const nameOf = (ref) => ref.slice(ref.indexOf('/'))
 
 /**
- * What the entry holds for each type that declares a preview, by its ref: of the foundation's own types,
- * and of those its section types receive.
+ * What the entry holds for each type that has a preview (`previewArgs`), by its ref: of the foundation's own
+ * types, and of those its section types receive.
  *
  * ⭐ A type of its own counts whether or not a section names it: a data key with no type (`galas: {}`)
  * shows whatever its query reads. ⛔ In uniweb 1.44.18 only the declared ones did, so the page about such
@@ -124,7 +215,7 @@ export async function declaredPreviews(components, foundationData, srcDir) {
 }
 
 /**
- * The entry's lines that define `_previews`, or none when no type declares one. Named with an underscore,
+ * The entry's lines that define `_previews`, or none when no type has one. Named with an underscore,
  * since a layout is imported beside them by its own name (`layouts/previews/`).
  *
  * @param {Object} previews - `declaredPreviews`
@@ -133,10 +224,13 @@ export async function declaredPreviews(components, foundationData, srcDir) {
 export function previewsSource(previews) {
   const entries = Object.entries(previews)
   if (entries.length === 0) return []
-  const made = (args) => (args ? `_previewOf(${args.map((a) => JSON.stringify(a)).join(', ')})` : 'null')
+  const long = (args) => args?.[1].description?.some(Array.isArray)
+  const made = (args) => (args ? `_previewOf(${[...args.map((a) => JSON.stringify(a)), ...(long(args) ? ['_openingOf'] : [])].join(', ')})` : 'null')
+  const source = (fn) => `const _${fn.name} = ${fn.toString().replace(`function ${fn.name}`, 'function')}`
   return [
-    '// What stands for an entity of each type where nothing draws it, by the `preview` of its data schema.',
-    `const _previewOf = ${previewOf.toString().replace(/^function previewOf/, 'function')}`,
+    '// What stands for an entity of each type where nothing draws it, as its data schema has it.',
+    ...(entries.some(([, args]) => long(args)) ? [source(openingOf)] : []),
+    source(previewOf),
     `const _previews = {${entries.map(([ref, args]) => ` ${JSON.stringify(ref)}: ${made(args)}`).join(',')} }`,
   ]
 }

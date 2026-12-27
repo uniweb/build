@@ -85,6 +85,14 @@ describe('recordProjections', () => {
     expect(plain.pages).toEqual(named.pages)
   })
 
+  test('⭐ its line comes from the record whole, where the text is, and its entry stays its card’s', async () => {
+    const { content, dataRoot } = talksSite([{ $name: 'ada', title: 'Engines' }])
+    const files = compiledData(dataRoot)
+    const read = (path) => (path === '/data/talks/ada.json' ? { $name: 'ada', brief: { title: 'Engines' }, body: { text: 'On engines.' } } : files(path))
+    const { entries } = await recordProjections(content, { read, locale: 'en', previews: { talks: (e) => ({ description: e.body?.text }) } })
+    expect(entries.map((entry) => [entry.title, entry.excerpt, entry.content])).toEqual([['Engines', 'On engines.', 'Engines']])
+  })
+
   // ⛔ Until 2026-11-22 every record in the compiled file was a page here, while the prerender
   // makes a page for each record of the query's set: the file holds every record its fixed `where`
   // selects, with the branch each sits in (`$branch`), and the runtime applies `scope` and `limit`.

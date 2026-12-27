@@ -1,16 +1,19 @@
 /**
  * What stands for an entity where nothing draws it, by its type (`foundation/entity-previews.js`): the
- * function the foundation's build writes into the entry for each data schema that declares a `preview`,
- * which core calls for a page about one and the preview of a link to it, a search result and a line of
- * `llms.txt` (2026-12-26, the title; 2026-12-27, all of it).
+ * function the foundation's build writes into the entry for each data schema that declares a `preview`, or
+ * has a longer text to take a line from, which core calls for a page about one and the preview of a link to
+ * it, a search result and a line of `llms.txt` (2026-12-26, the title; 2026-12-27, all of it).
  */
 import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { generateEntryPoint } from '../src/generate-entry.js'
-import { schemaPreview, untitledTypes } from '../src/foundation/entity-previews.js'
+import { markdownToProseMirror } from '@uniweb/content-reader'
+import { schemas as standard } from '@uniweb/schemas'
+import { schemas as academic } from '@uniweb/schemas/academic'
 import { validateAndNormalizeSchema } from '@uniweb/schemas/format'
+import { generateEntryPoint } from '../src/generate-entry.js'
+import { openingOf, schemaPreview, untitledTypes } from '../src/foundation/entity-previews.js'
 
 const roots = []
 afterEach(() => {
@@ -76,8 +79,8 @@ describe('the previews of a foundation’s types', () => {
     expect(person({ first_name: { en: 'Alice' }, family_name: null })).toBe('')
   })
 
-  it('CONTROL — a foundation whose types declare none carries nothing for it', async () => {
-    const { source, entry } = await entryOf({ news: '@std/article', papers: '@std/publication', room: '@/room', inline: { a: 'string' } }, { room: 'name: room\nfields:\n  name: string\n' })
+  it('CONTROL — a foundation whose types declare none, and have no longer text, carries nothing for it', async () => {
+    const { source, entry } = await entryOf({ slots: '@std/session', degrees: '@std/qualification', room: '@/room', inline: { a: 'string' } }, { room: 'name: room\nfields:\n  name: string\n  description: text\n' })
     expect(entry).not.toHaveProperty('previews')
     expect(source).not.toContain('_preview')
     expect(source).toContain('export default { meta, capabilities, layoutMeta }')
@@ -138,9 +141,9 @@ describe('the previews of a foundation’s types', () => {
   })
 
   it('holds a type with no preview as saying nothing where another of its name has one', async () => {
-    const { entry } = await entryOf({ papers: '@std/publication', news: '@std/article' }, { publication: COURSE.replace('course', 'publication') })
-    expect(Object.keys(entry.previews)).toEqual(['@/publication', '@std/publication'])
-    expect(entry.previews['@std/publication']).toBeNull()
+    const { entry } = await entryOf({ slots: '@std/session', degrees: '@std/qualification' }, { session: COURSE.replace('course', 'session') })
+    expect(Object.keys(entry.previews)).toEqual(['@/session', '@std/session'])
+    expect(entry.previews['@std/session']).toBeNull()
   })
 
   // ⛔ In build 1.29.15 the entry held `const titles` beside `import titles`, and nothing loaded.
@@ -149,6 +152,117 @@ describe('the previews of a foundation’s types', () => {
     const { entry } = await entryOf({ courses: '@/course' }, { course: COURSE }, { 'layouts/previews/index.js': layout, 'layouts/previewOf/index.js': layout })
     expect(Object.keys(entry.capabilities.layouts)).toEqual(['previewOf', 'previews'])
     expect(entry.previews['@/course']({ topic: 'Cells' }).title).toBe('Cells')
+  })
+})
+
+describe('a line nobody wrote: the first words of an entity’s text', () => {
+  const doc = (...content) => ({ type: 'doc', content })
+  const paragraph = (text) => ({ type: 'paragraph', content: [{ type: 'text', text }] })
+  const lineOf = (schema, entity) => schemaPreview(validateAndNormalizeSchema({ name: 'town', ...schema }, '@/town'))?.(entity).description
+
+  it('⭐ an article’s, once it is held whole, after the excerpt its author wrote', async () => {
+    const { source, entry } = await entryOf({ news: '@std/article' })
+    const article = entry.previews['@std/article']
+    const body = { content: doc({ type: 'heading', content: [{ type: 'text', text: 'How it began' }] }, paragraph('The mill runs on river water.')) }
+    expect(article({ $uuid: 'u', brief: { title: 'The mill' }, body }).description).toBe('The mill runs on river water.')
+    expect(article({ $uuid: 'u', brief: { title: 'The mill', excerpt: 'In short.' }, body }).description).toBe('In short.')
+    expect(article({ $uuid: 'u', title: 'The mill' }).description).toBeUndefined() // its card has no text
+    // Safari before 16.4 refuses a file with a look-behind in it.
+    expect(source).not.toMatch(/\(\?<[=!]/)
+  })
+
+  it('a person’s bio before their role, and their role with no bio', async () => {
+    const { entry } = await entryOf({ team: '@std/person' })
+    const person = (card) => entry.previews['@std/person'](card).description
+    expect(person({ role: 'Head of Engines', bio: '## Work\n\nAda designs the **calculating engines**.' })).toBe('Ada designs the calculating engines.')
+    expect(person({ role: 'Head of Engines', bio: '- Engines\n- Numbers' })).toBe('Head of Engines')
+    expect(person({ role: 'Head of Engines', bio: 'Ada designs engines.', shortBio: 'Makes *engines*' })).toBe('Makes *engines*') // a line, as written
+  })
+
+  // ⛔ Until then such a page was described by the Markdown itself, and before an excerpt its author wrote.
+  it('⛔ a type that says nothing: its usual names, one written as a line first, then its body', () => {
+    const delta = 'The **Ebro Delta** is a wetland.'
+    const flat = { fields: { name: 'string', description: 'markdown', excerpt: 'string' } }
+    expect(lineOf(flat, { description: delta })).toBe('The Ebro Delta is a wetland.')
+    expect(lineOf(flat, { description: delta, excerpt: 'Rice and birds' })).toBe('Rice and birds')
+    const named = { sections: { brief: { brief: true, fields: { name: 'string', description: 'string' } }, visit: { fields: { text: 'richtext' } } } }
+    expect(lineOf(named, { brief: { description: 'Rice and birds' }, visit: { text: doc(paragraph('By train.')) } })).toBe('Rice and birds')
+    expect(lineOf(named, { brief: {}, visit: { text: doc(paragraph('By train.')) } })).toBe('By train.')
+    // CONTROL — none for a type with no longer text, nor for one no page is about
+    expect(lineOf({ fields: { name: 'string', description: 'string' } }, {})).toBeUndefined()
+    expect(lineOf({ ...flat, linkable: false }, { description: delta })).toBeUndefined()
+  })
+
+  it('⭐ each shared type’s, in the order it is looked for', async () => {
+    const refs = Object.entries({ '@std': standard, '@academic': academic }).flatMap(([scope, types]) => Object.keys(types).map((name) => `${scope}/${name}`))
+    const { source } = await entryOf(Object.fromEntries(refs.map((ref, i) => [`k${i}`, ref])))
+    const lines = [...source.matchAll(/"(@[^"]+)": _previewOf\(\["brief"\], (\{.*?\})(?:, _openingOf)?\)/g)]
+      .map(([, ref, parts]) => [ref, (JSON.parse(parts).description || []).map((field) => [].concat(field).join('.') + (Array.isArray(field) ? '…' : '')).join(', ')])
+    expect(Object.fromEntries(lines)).toEqual({
+      '@academic/group': 'summary, about.description…',
+      '@academic/profile': 'short_bio, position_title, biography.text…',
+      '@academic/project': 'summary, about.abstract…',
+      '@academic/publication': 'about.abstract…',
+      '@academic/unit': 'about.description…',
+      '@std/article': 'excerpt, body.content…',
+      '@std/event': 'shortDescription, description…',
+      '@std/issue': 'summary',
+      '@std/location': 'summary, body.description…',
+      '@std/offer': 'summary, details…',
+      '@std/opportunity': 'summary, description…',
+      '@std/person': 'shortBio, bio…, role',
+      '@std/position': 'summary',
+      '@std/product': 'summary, body.description…',
+      '@std/project': 'summary, tagline, description…',
+      '@std/publication': 'abstract…',
+      '@std/service': 'summary, body.description…',
+      '@std/task': 'notes.content…',
+      '@std/testimonial': 'quote',
+    })
+  })
+
+  // Markdown has no parser on a page, so three patterns read it: each case is held to the real reader too.
+  it.each([
+    ['Two days of **engines**, *large* and __small__, in the _old_ hall.', 'Two days of engines, large and small, in the old hall.'],
+    ['# Hello\nRight after its heading.\n\n## Next\n\nAnd more.', 'Right after its heading. And more.'],
+    ['We offer:\n- Tours\n- Tastings\n\nBook ahead.', 'We offer: Book ahead.'],
+    ['1. One\n2. Two\n\n* Three\n\n> A quote\n\n---\n\nThe text.', 'The text.'],
+    ['| a | b |\n|---|---|\n| 1 | 2 |\n\nAfter the table.', 'After the table.'],
+    ['```js\nconst a = 1\n\n# not a heading\n```\n\nAfter `the code`.', 'After the code.'],
+    ['See [the map](https://hall.test/map_(old) "Map"){target=_blank}, [here]{accent} and [**there**](/x).', 'See the map, here and there.'],
+    ['![The hall](/hall.jpg){width=600}\n\nInside ![](lu-star) the hall.', 'Inside the hall.'],
+    ['[![Logo](/logo.svg)](/)\n\nA **bold *and slanted* line** and ***both***.', 'A bold and slanted line and both.'],
+    ['A 5* hotel, 2 * 3 = 6 and a snake_case_name.', 'A 5* hotel, 2 * 3 = 6 and a snake_case_name.'],
+    ['\\# Not a heading, \\*not slanted\\*, \\_nor this\\_, \\[nor a link\\](x).', '# Not a heading, *not slanted*, _nor this_, [nor a link](x).'],
+    ['One line\\\nand another<br>and\na third.', 'One line and another and a third.'],
+    ['Windows line.\r\n\r\n- A list\r\n\r\nThe end.', 'Windows line. The end.'],
+    ['- Only\n- a list', ''],
+    ['', ''],
+  ])('reads Markdown as the reader does: %j', (markdown, line) => {
+    expect(openingOf(markdown)).toBe(line)
+    expect(openingOf(markdownToProseMirror(markdown))).toBe(line)
+  })
+
+  it('cuts at a word, at 160 characters at most, and never inside a character', () => {
+    const cut = openingOf('A sentence of words. '.repeat(20))
+    expect(cut).toMatch(/^A sentence of .* \w+\.?…$/)
+    expect(cut.length).toBeGreaterThan(145)
+    expect(cut.length).toBeLessThanOrEqual(160)
+    expect(openingOf('x'.repeat(160))).toBe('x'.repeat(160))
+    // Words with no space between them, and characters that take two places
+    expect(openingOf('欢迎来到我们的网站。'.repeat(30))).toHaveLength(160)
+    expect(openingOf('😀'.repeat(200))).toBe('😀'.repeat(159) + '…')
+  })
+
+  it('a formula by its source, and nothing for what is no text', () => {
+    expect(openingOf(doc({ type: 'paragraph', content: [{ type: 'text', text: 'With ' }, { type: 'math_inline', attrs: { latex: 'x^2' } }, { type: 'hardBreak' }, { type: 'text', text: 'nodes' }] }))).toBe('With x^2 nodes')
+    for (const value of [null, undefined, 12, true, {}, { en: 'Hello' }, { content: 'Hello' }, doc(null, { type: 'paragraph' }), doc({ type: 'paragraph', content: [null] })]) expect(openingOf(value)).toBe('')
+  })
+
+  it('takes no longer than its length on a hostile text', () => {
+    const start = performance.now()
+    for (const mark of ['*a ', '_a ', '[a](', '![', '[a]{', '[[', '((', '```\n', '\\', '- a\n', '<\n', '    ']) openingOf(mark.repeat(1e5))
+    expect(performance.now() - start).toBeLessThan(2000)
   })
 })
 

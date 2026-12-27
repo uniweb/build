@@ -38,7 +38,7 @@ import { stripBasePath } from './site/extension-urls.js'
 import { isSiteRelative, resolveExtensionDist } from './site/emit-extensions.js'
 import { crawlerFiles, sitemapEntriesOf } from './site/seo-files.js'
 import { agentFiles } from './site/projections.js'
-import { recordProjections, compiledData } from './site/record-projections.js'
+import { recordProjections, compiledData, wholeRecord } from './site/record-projections.js'
 import { absoluteUrl } from '@uniweb/core/site-address'
 import { rendererModules } from './renderer-modules.js'
 
@@ -319,7 +319,7 @@ export function localizeRedirectTarget(target, { website, locale, isDefault, rou
   return (website.basePath || '') + withSlash
 }
 
-export function expandDynamicPages(pages, fetched, onProgress = () => {}, stats = { unrouted: {} }, { siteFetch = null, queries = null, foundations = [] } = {}) {
+export function expandDynamicPages(pages, fetched, onProgress = () => {}, stats = { unrouted: {} }, { siteFetch = null, queries = null, foundations = [], read = null } = {}) {
   if (!stats.unrouted) stats.unrouted = {}
   const expandedPages = []
 
@@ -405,8 +405,12 @@ export function expandDynamicPages(pages, fetched, onProgress = () => {}, stats 
     // The field the route query binds the URL's last segment to, if any — else `[slug]` names `$name`.
     const query = queries?.[route.config?.query ?? key]
     const field = routeFieldOf(query)
-    // What stands for an entity of the query's type, where a foundation says (`Website#entityPreview`).
+    // What stands for an entity of the query's type, where a foundation says (`Website#entityPreview`),
+    // read from the record whole: its line may come from a text its card doesn't have. The compiled file is
+    // named where the query is asked, on the page, never in the site's `queries`.
     const preview = previewFor(query?.schema, foundations)
+    const path = route.config?.path
+    const whole = (item) => (read && path ? wholeRecord(read, path, item) : item)
 
     onProgress(`  Expanding ${page.route} → ${items.length} pages from ${key}`)
 
@@ -489,7 +493,7 @@ export function expandDynamicPages(pages, fetched, onProgress = () => {}, stats 
         // The record gives the page its title, its description and its shared picture, by the SPA's own
         // rule. ⛔ Until 2026-09-14 this read `title` alone, so a person record's page kept the
         // template's own title, and until 2026-11-06 a rich-text `description` was `[object Object]`.
-        applyRecordHead(concretePage, item, preview?.(item))
+        applyRecordHead(concretePage, item, preview?.(whole(item)))
 
         expandedPages.push(concretePage)
       }
@@ -1055,6 +1059,9 @@ async function prerenderPages(siteDir, options, modules) {
       }
     }
 
+    // Where this language's compiled data files are, searched in order.
+    const dataRoots = isDefault ? [distDir, join(siteDir, 'public')] : [join(distDir, locale)]
+
     // The pages as authored, each parametric page its template: what the sitemap reads, with the
     // record pages written from it (`./site/seo-files.js`).
     const authoredPages = siteContent.pages
@@ -1066,6 +1073,7 @@ async function prerenderPages(siteDir, options, modules) {
         siteFetch: siteContent.config?.fetch ?? null,
         queries: siteContent.config?.queries ?? null,
         foundations: [foundation, ...loadedExtensions],
+        read: readerOf(dataRoots),
       })
 
       // ⭐ AN EXPANDED PAGE ASKS FOR WHAT ITS ROUTE BINDS — its branch's view, a `deferred:`
@@ -1334,7 +1342,7 @@ async function prerenderPages(siteDir, options, modules) {
         content: { ...siteContent, pages: authoredPages },
         shownRecords,
         distDir,
-        dataRoots: isDefault ? [distDir, join(siteDir, 'public')] : [join(distDir, locale)],
+        dataRoots,
         locale,
       })
       if (count > 0) {
@@ -1458,6 +1466,18 @@ async function prerenderPages(siteDir, options, modules) {
   }
 }
 
+/** A compiled data file's JSON by its site path, from the first of `roots` that has it, else null. */
+function readerOf(roots) {
+  const readers = roots.map((root) => compiledData(root))
+  return (path) => {
+    for (const reader of readers) {
+      const found = reader(path)
+      if (found !== null && found !== undefined) return found
+    }
+    return null
+  }
+}
+
 /**
  * Write again the markdown of each page whose sections showed records, carrying them (`agentFiles`,
  * fed what each page's render read). A record page's markdown is its record's as before, then its
@@ -1473,15 +1493,7 @@ async function prerenderPages(siteDir, options, modules) {
  * @returns {Promise<number>} the pages written
  */
 async function writePageMarkdown({ content, shownRecords, distDir, dataRoots, locale }) {
-  const readers = dataRoots.map((root) => compiledData(root))
-  const read = (path) => {
-    for (const reader of readers) {
-      const found = reader(path)
-      if (found !== null && found !== undefined) return found
-    }
-    return null
-  }
-  const records = await recordProjections(content, { read, locale, sections: shownRecords })
+  const records = await recordProjections(content, { read: readerOf(dataRoots), locale, sections: shownRecords })
   let count = 0
   for (const file of agentFiles(content, records, { sections: shownRecords })) {
     if (file.kind !== 'markdown' || !shownRecords.has(file.route)) continue

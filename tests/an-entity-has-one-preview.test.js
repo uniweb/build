@@ -38,10 +38,21 @@ const FILES = {
   // A data key with no type: what it shows is its query's to say.
   'src/sections/Gala/index.jsx': section('Gala'),
   'src/sections/Gala/meta.js': "export default { title: 'Gala', data: { galas: {} } }\n",
+  // Nobody wrote a line for these: an article, a person with a role, a service, whose text is in a file of
+  // its own and never on its card, and a type of the foundation's that says nothing.
+  'src/schemas/town.yml': 'name: town\nfields:\n  name: string\n  description: markdown\n',
+  'src/sections/Story/index.jsx': section('Story'),
+  'src/sections/Story/meta.js': "export default { title: 'Story', data: { story: { schema: '@std/article', single: true, whole: true } } }\n",
+  'src/sections/Contact/index.jsx': section('Contact'),
+  'src/sections/Contact/meta.js': "export default { title: 'Contact', data: { contact: { schema: '@std/person', single: true } } }\n",
+  'src/sections/Job/index.jsx': section('Job'),
+  'src/sections/Job/meta.js': "export default { title: 'Job', data: { job: { schema: '@std/service', single: true, whole: true } } }\n",
+  'src/sections/Town/index.jsx': section('Town'),
+  'src/sections/Town/meta.js': "export default { title: 'Town', data: { town: { schema: '@/town', single: true } } }\n",
 
   'site/package.json': '{ "name": "site", "type": "module", "dependencies": { "hub": "file:../src" } }',
   'site/index.html': '<!doctype html><html lang="en"><head><title>Hub</title></head><body><div id="root"></div></body></html>',
-  'site/site.yml': 'name: Hub\nfoundation: hub\nlanguages: [en, fr]\nseo: { origin: https://hub.test, image: /img/hub.png }\nqueries:\n  people: { schema: "@/member" }\n  galas: { schema: "@/gala" }\n',
+  'site/site.yml': 'name: Hub\nfoundation: hub\nlanguages: [en, fr]\nseo: { origin: https://hub.test, image: /img/hub.png }\nqueries:\n  people: { schema: "@/member" }\n  galas: { schema: "@/gala" }\n  stories: { schema: "@std/article" }\n  contacts: { schema: "@std/person" }\n  jobs: { schema: "@std/service" }\n  towns: { schema: "@/town" }\n',
   'site/pages/home/1-plain.md': '---\ntype: Plain\n---\n\n# Hub\n',
   // Its sections have the records under a key of the page's own.
   'site/pages/people/page.yml': 'title: People\nfetch: { query: people, as: staff }\n',
@@ -50,20 +61,35 @@ const FILES = {
   'site/pages/galas/page.yml': 'title: Galas\nquery: galas\n',
   'site/pages/galas/1-plain.md': '---\ntype: Plain\n---\n\n# Galas\n',
   'site/pages/galas/[slug]/1-gala.md': '---\ntype: Gala\n---\n',
+  ...Object.fromEntries(['stories/Story', 'contacts/Contact', 'jobs/Job', 'towns/Town'].flatMap((each) => {
+    const [name, type] = each.split('/')
+    return [[`site/pages/${name}/page.yml`, `title: ${name}\nquery: ${name}\n`], [`site/pages/${name}/1-plain.md`, '---\ntype: Plain\n---\n\n# All\n'], [`site/pages/${name}/[slug]/1-one.md`, `---\ntype: ${type}\n---\n`]]
+  })),
   'site/public/img/alice.jpg': '',
   'site/public/img/spring.jpg': '',
   'site/records/member/alice.yml': 'given: Alice\nfamily: Tremblay\nrole: Biologist\nmotto: Rivers first\nportrait: /img/alice.jpg\n',
   'site/records/member/sukarno.yml': 'family: Sukarno\nrole: Statesman\n',
   'site/records/gala/spring.yml': "topic: Spring gala\nheld_on: '2026-05-01'\npitch: An evening of song\nposter: /img/spring.jpg\n",
+  'site/records/std/article/mill.md': '---\nbrief:\n  title: The mill\n---\n\nThe mill has run on *river water* since 1870.\n',
+  'site/records/std/person/ada.md': `---\nname: Ada Byron\nrole: Head of Engines\n---\n\n${'## At the lab\n\nAda designs the **calculating engines** of the [north lab](https://lab.test).\n\n- Engines\n- Numbers\n'}`,
+  'site/records/std/service/roofs.md': '---\nbrief:\n  name: Roofs\n---\n\n## What we do\n\nWe repair **slate** and tile.\n',
+  'site/records/town/ebro.yml': 'name: Ebro Delta\ndescription: |\n  ## Getting there\n\n  The **Ebro Delta** is one of the largest wetlands.\n\n  - By train\n',
   'site/locales/records/fr.json': JSON.stringify({ [computeHash('Spring gala')]: 'Gala du printemps', [computeHash('An evening of song')]: 'Une soirée de chansons' }),
 }
 
 /** What stands for each, in each language: its title and its line, then what a link to it shows beside them. */
+const UNWRITTEN = {
+  '/stories/mill': ['The mill', 'The mill has run on river water since 1870.'],
+  '/contacts/ada': ['Ada Byron', 'Ada designs the calculating engines of the north lab.'],
+  '/jobs/roofs': ['Roofs', 'We repair slate and tile.'],
+  '/towns/ebro': ['Ebro Delta', 'The Ebro Delta is one of the largest wetlands.'],
+}
 const SHOWN = {
-  en: { '/people/alice': ['Alice Tremblay', 'Rivers first'], '/people/sukarno': ['Sukarno', 'Statesman'], '/galas/spring': ['Spring gala 2026-05-01', 'An evening of song'] },
-  fr: { '/people/alice': ['Alice Tremblay', 'Rivers first'], '/people/sukarno': ['Sukarno', 'Statesman'], '/galas/spring': ['Gala du printemps 2026-05-01', 'Une soirée de chansons'] },
+  en: { ...UNWRITTEN, '/people/alice': ['Alice Tremblay', 'Rivers first'], '/people/sukarno': ['Sukarno', 'Statesman'], '/galas/spring': ['Spring gala 2026-05-01', 'An evening of song'] },
+  fr: { ...UNWRITTEN, '/people/alice': ['Alice Tremblay', 'Rivers first'], '/people/sukarno': ['Sukarno', 'Statesman'], '/galas/spring': ['Gala du printemps 2026-05-01', 'Une soirée de chansons'] },
 }
 const PICTURES = {
+  ...Object.fromEntries(Object.keys(UNWRITTEN).map((route) => [route, ['https://hub.test/img/hub.png', 'summary_large_image']])),
   '/people/alice': ['https://hub.test/img/alice.jpg', 'summary'],
   '/people/sukarno': ['https://hub.test/img/hub.png', 'summary_large_image'], // no portrait: the site's own
   '/galas/spring': ['https://hub.test/img/spring.jpg', 'summary_large_image'],
@@ -72,7 +98,7 @@ const PICTURES = {
 /** What a search index and an `llms.txt` say of each record, by its address. */
 const inIndex = (index) => Object.fromEntries(index.entries.filter((e) => e.type === 'record').map((e) => [e.route, [e.title, e.excerpt]]))
 const inAgentIndex = (text) =>
-  Object.fromEntries([...text.matchAll(/\[([^\]]*)\]\([^)]*?(\/(?:people|galas)\/[^)]*)\.md\)(?:: (.*))?/g)].map(([, title, route, line]) => [route, [title, line]]))
+  Object.fromEntries([...text.matchAll(/\[([^\]]*)\]\([^)]*?(\/(?:people|galas|stories|contacts|jobs|towns)\/[^)]*)\.md\)(?:: (.*))?/g)].map(([, title, route, line]) => [route, [title, line]]))
 const tag = (html, name) => html.match(new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)">`))?.[1]
 
 describe('an entity is shown one way, wherever nothing draws it', { timeout: 60000 }, () => {
@@ -155,18 +181,24 @@ describe('an entity is shown one way, wherever nothing draws it', { timeout: 600
     content.config.services = { records: '/_query/{locale}' }
     // As a backend names the foundation's own types.
     for (const query of Object.values(content.config.queries)) Object.assign(query, { schema: query.schema.replace('@/', '@acme/'), path: undefined })
-    const people = [
+    const doc = (...blocks) => ({ type: 'doc', content: blocks.map(([type, text]) => ({ type, content: [{ type: 'text', text }] })) })
+    const store = { '@acme/member': [
       // A picture as its file's details, which is how an upload may be kept.
       { $uuid: '1', $name: 'alice', brief: { given: 'Alice', family: 'Tremblay', role: 'Biologist', motto: 'Rivers first', portrait: { url: '/img/alice.jpg', mime: 'image/jpeg', size: 9 } } },
       { $uuid: '2', $name: 'sukarno', brief: { family: 'Sukarno', role: 'Statesman' } },
-    ]
-    const galas = [{ $uuid: '3', $name: 'spring', brief: { topic: 'Spring gala', held_on: '2026-05-01', pitch: 'An evening of song', poster: '/img/spring.jpg' } }]
+    ],
+    '@acme/gala': [{ $uuid: '3', $name: 'spring', brief: { topic: 'Spring gala', held_on: '2026-05-01', pitch: 'An evening of song', poster: '/img/spring.jpg' } }],
+    // An article has its text in a section of its own, which its card leaves out.
+    '@std/article': [{ $uuid: '4', $name: 'mill', brief: { title: 'The mill' }, body: { content: doc(['heading', 'How it began'], ['paragraph', 'The mill has run on river water since 1870.']) } }],
+    '@std/person': [{ $uuid: '5', $name: 'ada', brief: { name: 'Ada Byron', role: 'Head of Engines', bio: '## At the lab\n\nAda designs the **calculating engines** of the [north lab](https://lab.test).\n\n- Engines' } }],
+    '@std/service': [{ $uuid: '7', $name: 'roofs', brief: { name: 'Roofs' }, body: { description: doc(['heading', 'What we do'], ['paragraph', 'We repair slate and tile.']) } }],
+    '@acme/town': [{ $uuid: '6', $name: 'ebro', brief: { name: 'Ebro Delta', description: '## Getting there\n\nThe **Ebro Delta** is one of the largest wetlands.\n\n- By train' } }] }
     const fetch = async (url, { body }) => {
       const data = {}
       for (const [key, asked] of Object.entries(JSON.parse(body))) {
         const wanted = Object.values(asked.narrow?.match || {})[0]
-        const held = (asked.schema === '@acme/member' ? people : galas).filter((record) => !wanted || record.$name === wanted)
-        data[key] = asked.whole ? held : held.map(({ brief, ...record }) => ({ ...record, ...brief }))
+        const held = store[asked.schema].filter((record) => !wanted || record.$name === wanted)
+        data[key] = asked.whole ? held : held.map(({ brief, body, ...record }) => ({ ...record, ...brief }))
       }
       return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ data, whole: Object.fromEntries(Object.entries(JSON.parse(body)).map(([key, asked]) => [key, asked.whole === true])) }) }
     }

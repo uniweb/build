@@ -56,6 +56,21 @@ export function compiledData(root) {
 }
 
 /**
+ * A record whole, from the file of its own beside its query's compiled list (`/data/talks/<$name>.json`),
+ * else as the list holds it: its brief.
+ *
+ * @param {(path: string) => *} read - a compiled data file's JSON by its site path, or a promise of it
+ * @param {string} path - the list's (`/data/talks.json`)
+ * @param {Object} brief
+ * @returns {Object|Promise<Object>} a promise where `read` gives one
+ */
+export function wholeRecord(read, path, brief) {
+  const handle = recordHandle(brief)
+  const file = handle ? read(`${path.replace(/\.json$/, '')}/${handle}.json`) : null
+  return typeof file?.then === 'function' ? file.then((record) => record || brief) : file || brief
+}
+
+/**
  * The record pages of a site: each query whose records have a page of their own, with its search
  * index and each record's page — its route, and its markdown (the parametric page's, then the
  * record).
@@ -96,22 +111,21 @@ export async function recordProjections(
     const decl = queries[name] || {}
     const scope = typeof decl.scope === 'string' && !/(^|\/):/.test(decl.scope) ? decl.scope : undefined
     const records = evaluateQuery(compiled, { scope, limit: decl.limit }, { locale })
-    // Marked as a host's are (`collectSiteRecords`), for the index alone: a page's markdown, below,
-    // writes its record as it is.
+    // One at a time: a dev server may translate a file as it is asked for.
+    const wholes = []
+    for (const record of records) wholes.push(await wholeRecord(read, path, record))
+    // Marked as a host's are (`collectSiteRecords`), each from the record whole, for the index alone: a
+    // page's markdown, below, writes its record as it is.
     const preview = previews?.[name]
-    const listed = preview ? records.map((record) => ({ ...record, ...recordMarks(preview(record)) })) : records
+    const listed = preview ? records.map((record, i) => ({ ...record, ...recordMarks(preview(wholes[i])) })) : records
     indexes.push(generateRecordSearchIndex(name, { ...(queries[name] || {}), pattern, field }, listed, locale))
 
     const template = (content.pages || []).find((page) => page.route === pattern)
     if (!template) continue
-    // A record's own file holds it whole; the list holds its brief.
-    const wholeDir = path.replace(/\.json$/, '')
-    for (const brief of records) {
+    for (const [i, brief] of records.entries()) {
       const route = fillRoutePattern(pattern, brief, { field: field ?? null })
       if (!route) continue
-      const handle = recordHandle(brief)
-      const record = (handle && (await read(`${wholeDir}/${handle}.json`))) || brief
-      const markdown = renderPageMarkdown(template, { record, sections: sections?.get(route) })
+      const markdown = renderPageMarkdown(template, { record: wholes[i], sections: sections?.get(route) })
       if (markdown) pages.push({ route, markdown })
     }
   }

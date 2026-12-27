@@ -364,8 +364,8 @@ describe('an expanded page is shown as the browser shows it (`Website#entityPrev
   const template = { route: '/team/:slug', isDynamic: true, paramName: 'slug', title: 'Member', seo: { image: '/og/team.png' } }
   const list = { route: '/team', isDynamic: false, fetch: { query: 'team', path: '/data/team.json', as: 'team' } }
   const records = [{ $name: 'ada', first: 'Ada', last: 'Lovelace', field: 'Engines', photo: '/ada.jpg' }]
-  const pageWith = (foundations) => {
-    const { title, description, seo } = expandDynamicPages([list, template], parentData(records, 'team', '/team'), noop, undefined, { queries: { team: { schema: '@acme/member' } }, foundations })
+  const pageWith = (foundations, read) => {
+    const { title, description, seo } = expandDynamicPages([list, template], parentData(records, 'team', '/team'), noop, undefined, { queries: { team: { schema: '@acme/member' } }, foundations, read })
       .find((p) => p.route === '/team/ada')
     return JSON.parse(JSON.stringify({ title, description, seo }))
   }
@@ -375,5 +375,20 @@ describe('an expanded page is shown as the browser shows it (`Website#entityPrev
     expect(pageWith([{ default: { previews: { '@/member': preview } } }])).toEqual({ title: 'Ada Lovelace', description: 'Engines', seo: { image: '/ada.jpg', narrowImage: true } })
     // CONTROL \u2014 with none, the last of the usual names is the file's, and the page keeps its own picture
     expect(pageWith([{ default: {} }])).toEqual({ title: 'ada', seo: { image: '/og/team.png' } })
+  })
+
+  // A line may come from a text its card doesn't have, as an article's does.
+  it('\u2b50 from the record whole, where its own file is, else from its card', () => {
+    const preview = (e) => ({ title: e.brief ? 'whole' : 'card', description: e.about?.text })
+    const foundations = [{ default: { previews: { '@/member': preview } } }]
+    const asked = []
+    const read = (path) => (asked.push(path), { $name: 'ada', brief: {}, about: { text: 'On engines.' } })
+    expect(pageWith(foundations, read)).toMatchObject({ title: 'whole', description: 'On engines.' })
+    expect(asked).toEqual(['/data/team/ada.json'])
+    expect(pageWith(foundations, () => null)).toEqual({ title: 'card', seo: { image: '/og/team.png' } })
+    // CONTROL \u2014 no file is read for a type that says nothing
+    asked.length = 0
+    pageWith([{ default: {} }], read)
+    expect(asked).toEqual([])
   })
 })
