@@ -188,6 +188,9 @@ describe('a line nobody wrote: the first words of an entity’s text', () => {
     const named = { sections: { brief: { brief: true, fields: { name: 'string', description: 'string' } }, visit: { fields: { text: 'richtext' } } } }
     expect(lineOf(named, { brief: { description: 'Rice and birds' }, visit: { text: doc(paragraph('By train.')) } })).toBe('Rice and birds')
     expect(lineOf(named, { brief: {}, visit: { text: doc(paragraph('By train.')) } })).toBe('By train.')
+    // ⛔ In the browser of a static site whose pages have no HTML made ahead, a card is all there is, and
+    // the build puts the start of a Markdown body on it. At first such a page lost the line it had.
+    expect(lineOf(named, { name: 'Ebro Delta', excerpt: 'Getting there By train.' })).toBe('Getting there By train.')
     // CONTROL — none for a type with no longer text, nor for one no page is about
     expect(lineOf({ fields: { name: 'string', description: 'string' } }, {})).toBeUndefined()
     expect(lineOf({ ...flat, linkable: false }, { description: delta })).toBeUndefined()
@@ -199,24 +202,24 @@ describe('a line nobody wrote: the first words of an entity’s text', () => {
     const lines = [...source.matchAll(/"(@[^"]+)": _previewOf\(\["brief"\], (\{.*?\})(?:, _openingOf)?\)/g)]
       .map(([, ref, parts]) => [ref, (JSON.parse(parts).description || []).map((field) => [].concat(field).join('.') + (Array.isArray(field) ? '…' : '')).join(', ')])
     expect(Object.fromEntries(lines)).toEqual({
-      '@academic/group': 'summary, about.description…',
-      '@academic/profile': 'short_bio, position_title, biography.text…',
-      '@academic/project': 'summary, about.abstract…',
-      '@academic/publication': 'about.abstract…',
-      '@academic/unit': 'about.description…',
+      '@academic/group': 'summary, about.description…, excerpt',
+      '@academic/profile': 'short_bio, position_title, biography.text…, excerpt',
+      '@academic/project': 'summary, about.abstract…, excerpt',
+      '@academic/publication': 'about.abstract…, excerpt',
+      '@academic/unit': 'about.description…, excerpt',
       '@std/article': 'excerpt, body.content…',
       '@std/event': 'shortDescription, description…',
       '@std/issue': 'summary',
-      '@std/location': 'summary, body.description…',
+      '@std/location': 'summary, body.description…, excerpt',
       '@std/offer': 'summary, details…',
       '@std/opportunity': 'summary, description…',
       '@std/person': 'shortBio, bio…, role',
       '@std/position': 'summary',
-      '@std/product': 'summary, body.description…',
+      '@std/product': 'summary, body.description…, excerpt',
       '@std/project': 'summary, tagline, description…',
       '@std/publication': 'abstract…',
-      '@std/service': 'summary, body.description…',
-      '@std/task': 'notes.content…',
+      '@std/service': 'summary, body.description…, excerpt',
+      '@std/task': 'notes.content…, excerpt',
       '@std/testimonial': 'quote',
     })
   })
@@ -237,10 +240,21 @@ describe('a line nobody wrote: the first words of an entity’s text', () => {
     ['One line\\\nand another<br>and\na third.', 'One line and another and a third.'],
     ['Windows line.\r\n\r\n- A list\r\n\r\nThe end.', 'Windows line. The end.'],
     ['- Only\n- a list', ''],
+    // A `#` is a heading's only before a space, and a number a list's after a blank line, or when it is 1.
+    ['#1 rated clinic in Ottawa.\n\n#OpenScience is why.\n\n#> A label\n\n###### Six\n\n####### Seven', '#1 rated clinic in Ottawa. #OpenScience is why. ####### Seven'],
+    ['The mill has run since\n1870. This spring it stopped:\n1. for good\n2. for now', 'The mill has run since 1870. This spring it stopped:'],
+    ['1. One\n\n2. Two,\nwrapped\n\n10) Ten\n\n-\tTabbed\n\nThe text.', 'The text.'],
+    ['*A [**new** one](/x)* and **[bold *link*](/y)**.', 'A new one and bold link.'],
+    ['<!-- For us:\n\nask Mia -->\n\nWe repair mills.\n\nHere <b>and</b> now.', 'We repair mills. Here <b>and</b> now.'],
     ['', ''],
   ])('reads Markdown as the reader does: %j', (markdown, line) => {
     expect(openingOf(markdown)).toBe(line)
     expect(openingOf(markdownToProseMirror(markdown))).toBe(line)
+  })
+
+  // The reader keeps a comment inside a sentence as text, which the page then shows. A preview needn't.
+  it('leaves an author’s comment out of a sentence too', () => {
+    expect(openingOf('We repair<!-- ask Mia --> mills.')).toBe('We repair mills.')
   })
 
   it('cuts at a word, at 160 characters at most, and never inside a character', () => {
@@ -261,7 +275,7 @@ describe('a line nobody wrote: the first words of an entity’s text', () => {
 
   it('takes no longer than its length on a hostile text', () => {
     const start = performance.now()
-    for (const mark of ['*a ', '_a ', '[a](', '![', '[a]{', '[[', '((', '```\n', '\\', '- a\n', '<\n', '    ']) openingOf(mark.repeat(1e5))
+    for (const mark of ['*', '*a ', '_a ', '[a](', '![', '[a]{', '[[', '((', '```\n', '\\', '- a\n', '\n1. ', '<!--', '    ', '\n', '\n \n', '# ']) openingOf(mark.repeat(1e5))
     expect(performance.now() - start).toBeLessThan(2000)
   })
 })

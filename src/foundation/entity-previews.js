@@ -33,23 +33,27 @@ import { isContentBodyField } from '../uwx/data-schema.js'
  * THE FIRST WORDS OF A LONGER TEXT, as one line of plain text of at most 160 characters, cut at a word: what
  * describes an entity when nobody wrote a short line for it.
  *
- * Its paragraphs alone, in order. A heading, a list, a quote, a table, a block of code or a rule is passed
- * over, and so is a picture, or an inset, inside a paragraph: run together, a list's items read as one
- * broken sentence. A text with no paragraph has no opening.
+ * Its paragraphs alone, in order. A heading, a list, a quote, a table, a block of code, a rule or a comment
+ * is passed over, and so is a picture, or an inset, inside a paragraph: run together, a list's items read as
+ * one broken sentence. A text with no paragraph has no opening.
  *
  * The text is a rich-text document, or Markdown source, as its field keeps it. The document is read as it
- * is. Markdown is read by three patterns, since a page has no parser for it: the blocks that are no
- * paragraph; then a picture, a link, a span and emphasis, from the innermost out, until nothing changes;
- * then a backslash before what it escapes, and the ticks of code. ⭐ Held to the real reader
- * (`@uniweb/content-reader`): the two gave the same line for each of the 2,742 longer texts in the records of
- * our sites, and for 98% of 44,000 taken from every Markdown file we had, technical docs among them
- * (measured 2026-12-27; `tests/entity-previews.test.js` holds the cases). What it doesn't read is what a bio
- * or a description seldom holds: a footnote's or a reference's address, HTML, strikethrough.
+ * is. Markdown is read by patterns, since a page has no parser for it. The first takes out the blocks that
+ * are no paragraph, each to its blank line. As in the reader, a `#` opens a heading only before a space, and
+ * a number opens a list after a blank line, or if it is 1: a sentence may end in a year that a wrapped line
+ * begins with. Then, until nothing changes, pictures go and links and spans leave their words, before the
+ * marks of emphasis in pairs, which a link may stand between. Last, a backslash goes from before what it
+ * escapes, and so do the ticks of code.
+ *
+ * ⭐ Held to the real reader (`@uniweb/content-reader`): the two gave the same line for each of the 2,742
+ * longer texts in the records of our sites, and for 98% of 44,000 taken from every Markdown file we had,
+ * technical docs among them (measured 2026-12-27; `tests/entity-previews.test.js` holds the cases). What it
+ * doesn't read is what a bio or a description seldom holds: a reference's address, an entity, strikethrough.
  *
  * ⛔ No look-behind in a pattern: Safari before 16.4 refuses the whole file that holds one, and this is in
- * the foundation's entry. ⛔ And only the first 5,000 characters go past the first pattern, enough to find
- * 160: the second takes the square of a hostile text's length (300 KB of one mark: 9 ms, and minutes
- * without it), in every page a host renders with it.
+ * the foundation's entry. ⛔ And only the first 10,000 characters are read, enough to find 160: a pattern can
+ * take the square of a hostile text's length, in every page a host renders with it. One that looked for a
+ * blank line and what follows it took a minute on 300 KB of them.
  *
  * ⚠️ Written into a foundation's entry as text (`previewsSource`), so it uses nothing from outside itself.
  *
@@ -59,17 +63,17 @@ import { isContentBodyField } from '../uwx/data-schema.js'
 export function openingOf(value) {
   let said
   if (typeof value === 'string') {
-    said = value
-      .replace(/<br ?\/?>|^ *(?:```[^]*?^ *```.*|#.*|[-*_]{3,}|(?:[-*+] |\d+[.)] |[<>|])(?:.+\n)*.*)$/gm, '\n')
-      .slice(0, 5000)
-    const plain = (all, image, link, strong, slant) => (image ? '' : (link ?? strong ?? slant ?? all))
+    said = `\n\n${value.slice(0, 1e4)}`
+      .replace(/\n\s*\n/g, '\n\n')
+      .replace(/<!--[^]*?-->|<br ?\/?>|\n\n *\d+[.)][ \t].*(?:\r?\n.+)*|^ *(?:```[^]*?^ *```.*|#{1,6}(?:[ \t>].*)?$|[-*_]{3,} *$|(?:(?:[-*+]|1[.)])[ \t]|[>|]).*(?:\r?\n.+)*)/gm, '\n')
+    const linked = (all, image, text) => (image ? '' : (text ?? all))
+    const marked = (all, stars, strong, lines, slanted) => strong ?? slanted ?? all
     let was
     do {
       was = said
-      said = was.replace(
-        /\\.|(!?)\[([^[\]]*)\](?:\((?:[^()]|\([^)]*\))*\)|\{[^}]*\})+|\*+([^\s*](?:[^*]*[^\s*])?)\*+|\b_+([^\s_](?:[^_]*[^\s_])?)_+\b/g,
-        plain
-      )
+      said = was
+        .replace(/\\.|(!?)\[([^[\]]*)\](?:\((?:[^()]|\([^)]*\))*\)|\{[^}]*\})+/g, linked)
+        .replace(/\\.|(\*{1,3})([^\s*](?:[^*]*[^\s*])?)\1|\b(_{1,3})([^\s_](?:[^_]*[^\s_])?)\3\b/g, marked)
     } while (said !== was)
     said = said.replace(/\\([\W_])|`+/g, '$1')
   } else {
@@ -123,6 +127,10 @@ export function previewOf(brief, parts, opening) {
  * ones it has (`description`, `excerpt`), one written as a line before a longer text; then its body, the
  * field a record's Markdown body fills (`contentBodyField`). A line is its field's name, and a longer text
  * its path, from the brief or from the entity.
+ *
+ * ⭐ `excerpt` comes last where the body is in a section of its own, whether or not the type has that field.
+ * A static build puts the start of a Markdown body on the card under that name, and in the browser of a site
+ * whose pages have no HTML made ahead, the card is all there is. A host's card never has one.
  */
 function describedBy(schema) {
   const fields = briefSection(schema)?.fields ?? {}
@@ -131,7 +139,7 @@ function describedBy(schema) {
   const named = schema.preview?.description ?? [...usual.filter((name) => !long(name)), ...usual.filter(long)]
   const body = contentBodyField(schema)
   const texts = named.map((name) => (long(name) ? [name] : name))
-  if (body?.section) texts.push([body.section, body.key])
+  if (body?.section) texts.push([body.section, body.key], ...(named.includes('excerpt') ? [] : ['excerpt']))
   else if (body && !named.includes(body.key)) texts.push([body.key])
   return texts
 }
