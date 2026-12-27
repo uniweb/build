@@ -11,7 +11,7 @@
  *   - `meta` - per-component runtime metadata extracted from meta.js files
  *   - `layoutMeta` - per-layout runtime metadata (transitions, layers, scroll, defaults)
  *   - `titles` - by schema ref, the function that names an entity of a type whose data schema declares
- *     a `title` (`foundation/entity-titles.js`)
+ *     a `title`; `null` for a type with none where another of its name has one (`foundation/entity-titles.js`)
  * - what `HOST_SHAREABLE_PACKAGES` names of a package the foundation depends on
  *
  * `meta` contains only properties needed at runtime (`runtime-schema.js`):
@@ -230,7 +230,7 @@ function generateEntrySource(components, options = {}) {
   const titleLines = titlesSource(titles)
   if (titleLines.length > 0) lines.push('', ...titleLines)
   lines.push('')
-  lines.push(`export default { meta, capabilities, layoutMeta${titleLines.length > 0 ? ', titles' : ''} }`)
+  lines.push(`export default { meta, capabilities, layoutMeta${titleLines.length > 0 ? ', titles: _titles' : ''} }`)
 
   // Re-export host-shareable packages the foundation actually imports.
   // Lets unipress reach the foundation's bundled copy instead of importing

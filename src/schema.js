@@ -35,6 +35,7 @@ import { resolveDefaultLayout } from './foundation/default-layout.js'
 import { foundationNameOf, splitFoundationName } from './foundation-name.js'
 import { resolveFoundationSrcDir } from './utils/foundation-source-root.js'
 import { SECTIONS_PATH } from './foundation/sections-folder.js'
+import { importAsWritten } from './utils/import-as-written.js'
 
 // Component meta file name
 const META_FILE_NAME = 'meta.js'
@@ -85,9 +86,7 @@ async function loadMetaFile(filePath) {
   const source = await readFile(filePath, 'utf8')
   const target = passedOn(filePath, source)
   if (target) return loadMetaFile(target)
-  const version = createHash('sha1').update(source).digest('hex').slice(0, 16)
-  const module = await import(`${pathToFileURL(filePath).href}?content=${version}`)
-  return module.default
+  return (await importAsWritten(filePath, source)).default
 }
 
 // A file that is nothing but `export { default } from '<specifier>'`, comments and a semicolon aside.

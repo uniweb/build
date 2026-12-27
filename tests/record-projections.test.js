@@ -54,7 +54,26 @@ describe('recordProjections', () => {
     expect(pages[1].markdown).toContain('The details, in depth.')
   })
 
-  test('a record is listed by what its data schema calls it, and its page\u2019s markdown says nothing of it', async () => {
+  // ⛔ Until 2026-12-26 a page that gives its query a key of its own (`as: sessions`) lost what the site's
+  // query says: its `limit`, its `search:` and, in uniweb 1.44.18, the title its records' type gives.
+  test('⛔ whatever key the page has the records under, they are the query’s', async () => {
+    const { content, dataRoot } = talksSite([
+      { $name: 'ada', first: 'Ada', last: 'Lovelace', abstract: 'On engines.' },
+      { $name: 'alan', first: 'Alan', last: 'Turing', abstract: 'On numbers.' },
+    ])
+    content.pages[0].fetch.as = 'sessions'
+    content.config.queries = { talks: { limit: 1, search: { fields: ['last'] } } }
+    const { indexes, entries, pages } = await recordProjections(content, {
+      read: compiledData(dataRoot),
+      locale: 'en',
+      titles: { talks: (talk) => `${talk.first} ${talk.last}` },
+    })
+    expect(indexes[0].group).toBe('talks')
+    expect(entries.map(({ group, title, content: words }) => [group, title, words])).toEqual([['talks', 'Ada Lovelace', 'Lovelace']])
+    expect(pages.map((page) => page.route)).toEqual(['/talks/ada'])
+  })
+
+  test('a record is listed by what its data schema calls it, and its page’s markdown says nothing of it', async () => {
     const { content, dataRoot } = talksSite([{ $name: 'ada', first: 'Ada', last: 'Lovelace', abstract: 'On engines.' }])
     const read = compiledData(dataRoot)
     const named = await recordProjections(content, { read, locale: 'en', titles: { talks: (e) => `${e.first} ${e.last}` } })

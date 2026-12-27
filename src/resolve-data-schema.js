@@ -57,6 +57,7 @@ import { pathToFileURL } from 'node:url'
 import { createRequire } from 'node:module'
 import yaml from 'js-yaml'
 import { YAML_OPTIONS } from './utils/yaml-schema.js'
+import { importAsWritten } from './utils/import-as-written.js'
 
 import {
   SCHEMA_EXTENSIONS,
@@ -593,7 +594,7 @@ export async function loadSchemaAliases(srcDir) {
 
   let raw
   try {
-    const mod = await import(pathToFileURL(file).href)
+    const mod = await importAsWritten(file)
     raw = mod.default
   } catch (err) {
     throw new Error(`Failed to load schemas.config.js: ${err.message}`)
@@ -663,10 +664,7 @@ function isScopePackageInstalled(scope, srcDir) {
 }
 
 async function loadSchemaFile(filePath) {
-  if (filePath.endsWith('.js')) {
-    const mod = await import(pathToFileURL(filePath).href)
-    return mod.default
-  }
+  if (filePath.endsWith('.js')) return (await importAsWritten(filePath)).default
   const text = await readFile(filePath, 'utf8')
   if (filePath.endsWith('.json')) return JSON.parse(text)
   return yaml.load(text, YAML_OPTIONS) // .yml / .yaml
