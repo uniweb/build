@@ -11,7 +11,7 @@ import { writeFile, mkdir, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { buildSchema } from './schema.js'
-import { untitledTypes } from './foundation/entity-titles.js'
+import { untitledTypes } from './foundation/entity-previews.js'
 import { refuseSectionPaths } from './foundation/sections-folder.js'
 import { generateEntryPoint, shouldRegenerateForFile } from './generate-entry.js'
 import { entryRefresher } from './dev/foundation-refresh.js'
@@ -509,7 +509,7 @@ export function foundationBuildPlugin(options = {}) {
         console.warn(
           `[uniweb] ${types.join(', ')} show${types.length > 1 ? '' : 's'} one ${ref}, whose schema has no 'title' or 'name' field. ` +
             "A page about one goes by its file's name, or by the page's own title. " +
-            'To name it by its fields, say which in the schema: title: [first_name, family_name].'
+            'To name it by its fields, say which in the schema: preview: { title: [first_name, family_name] }.'
         )
       }
 

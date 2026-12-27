@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { evaluateQuery } from '@uniweb/core'
 import { resolveDefaultLocale } from '@uniweb/core/locale-config'
-import { fillRoutePattern, recordHandle } from '@uniweb/core/route-match'
+import { fillRoutePattern, recordHandle, recordMarks } from '@uniweb/core/route-match'
 import { recordRoutes, generateRecordSearchIndex, renderPageMarkdown } from '@uniweb/projections'
 
 /**
@@ -65,8 +65,8 @@ export function compiledData(root) {
  * @param {(path: string) => *} options.read - a compiled data file's JSON in that language, by its
  *   site path (`/data/talks.json`, a record's own `/data/talks/<$name>.json`), or null — a promise of
  *   one too (`compiledData`)
- * @param {Object} [options.titles] - by query name, the function that names its records, where their
- *   data schema says how (`processQueries`, `queryTitles`): no foundation is loaded here to ask
+ * @param {Object} [options.previews] - by query name, the function that previews its records, where
+ *   their data schema says how (`processQueries`, `queryPreviews`): no foundation is loaded here to ask
  * @param {string} [options.locale] - the content's language, `config.activeLocale` by default, else
  *   the site's default
  * @param {Map<string, Array<{ id: string, data: Object }>>} [options.sections] - by a record page's
@@ -76,7 +76,7 @@ export function compiledData(root) {
  */
 export async function recordProjections(
   content,
-  { read, titles = null, locale = content?.config?.activeLocale || resolveDefaultLocale(content?.config || {}), sections = null } = {}
+  { read, previews = null, locale = content?.config?.activeLocale || resolveDefaultLocale(content?.config || {}), sections = null } = {}
 ) {
   const queries = content?.config?.queries || {}
   const indexes = []
@@ -96,10 +96,10 @@ export async function recordProjections(
     const decl = queries[name] || {}
     const scope = typeof decl.scope === 'string' && !/(^|\/):/.test(decl.scope) ? decl.scope : undefined
     const records = evaluateQuery(compiled, { scope, limit: decl.limit }, { locale })
-    // Named as a host's are (`collectSiteRecords`), for the index alone: a page's markdown, below,
+    // Marked as a host's are (`collectSiteRecords`), for the index alone: a page's markdown, below,
     // writes its record as it is.
-    const named = titles?.[name]
-    const listed = named ? records.map((record) => ({ ...record, $title: named(record) })) : records
+    const preview = previews?.[name]
+    const listed = preview ? records.map((record) => ({ ...record, ...recordMarks(preview(record)) })) : records
     indexes.push(generateRecordSearchIndex(name, { ...(queries[name] || {}), pattern, field }, listed, locale))
 
     const template = (content.pages || []).find((page) => page.route === pattern)

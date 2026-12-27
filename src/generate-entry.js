@@ -5,13 +5,13 @@
  *
  * Exports:
  * - each section type, by name: `export { Hero, Team }`
- * - a default export, `{ meta, capabilities, layoutMeta }`, and `titles` where a type declares one:
+ * - a default export, `{ meta, capabilities, layoutMeta }`, and `previews` where a type declares one:
  *   - `capabilities` - what the runtime reads of src/main.js (`extractFoundationRuntime`): the
  *     code it calls, referenced from the module, and its data, lean — plus the discovered layouts
  *   - `meta` - per-component runtime metadata extracted from meta.js files
  *   - `layoutMeta` - per-layout runtime metadata (transitions, layers, scroll, defaults)
- *   - `titles` - by schema ref, the function that names an entity of a type whose data schema declares
- *     a `title`; `null` for a type with none where another of its name has one (`foundation/entity-titles.js`)
+ *   - `previews` - by schema ref, the function that previews an entity of a type whose data schema says
+ *     how; `null` for a type that doesn't where another of its name does (`foundation/entity-previews.js`)
  * - what `HOST_SHAREABLE_PACKAGES` names of a package the foundation depends on
  *
  * `meta` contains only properties needed at runtime (`runtime-schema.js`):
@@ -45,7 +45,7 @@ import { SECTIONS_PATH } from './foundation/sections-folder.js'
 import { extractAllRuntimeSchemas, extractAllLayoutRuntimeSchemas, extractFoundationRuntime } from './runtime-schema.js'
 import { resolveDefaultLayout } from './foundation/default-layout.js'
 import { SCHEMA_EXTENSIONS } from './resolve-data-schema.js'
-import { declaredTitles, titlesSource } from './foundation/entity-titles.js'
+import { declaredPreviews, previewsSource } from './foundation/entity-previews.js'
 
 /**
  * The files a foundation's data schemas are read from, relative to its source root:
@@ -143,7 +143,7 @@ function generateEntrySource(components, options = {}) {
     meta = {},
     layouts = {},
     layoutMeta = {},
-    titles = {},
+    previews = {},
     hostShareableImports = [],
   } = options
 
@@ -227,10 +227,10 @@ function generateEntrySource(components, options = {}) {
   lines.push(`const layoutMeta = ${layoutMetaJson}`)
 
   // Default export — non-component data (naturally unforgeable key)
-  const titleLines = titlesSource(titles)
-  if (titleLines.length > 0) lines.push('', ...titleLines)
+  const previewLines = previewsSource(previews)
+  if (previewLines.length > 0) lines.push('', ...previewLines)
   lines.push('')
-  lines.push(`export default { meta, capabilities, layoutMeta${titleLines.length > 0 ? ', titles: _titles' : ''} }`)
+  lines.push(`export default { meta, capabilities, layoutMeta${previewLines.length > 0 ? ', previews: _previews' : ''} }`)
 
   // Re-export host-shareable packages the foundation actually imports.
   // Lets unipress reach the foundation's bundled copy instead of importing
@@ -341,10 +341,10 @@ export async function generateEntryPoint(srcDir, outputPath = null) {
   // per-component place to put them.
   const meta = extractAllRuntimeSchemas(components)
 
-  // The one thing the entry holds of a data schema: what an entity of the type is called, where the
+  // The one thing the entry holds of a data schema: what stands for an entity of the type, where the
   // schema says (2026-12-26). `schema.js` resolves them all, for schema.json, and a missing one stops
   // the build there.
-  const titles = await declaredTitles(components, foundationConfig.data, srcDir)
+  const previews = await declaredPreviews(components, foundationConfig.data, srcDir)
 
   // Extract per-layout runtime metadata from meta.js files
   const layoutMeta = extractAllLayoutRuntimeSchemas(layouts)
@@ -361,7 +361,7 @@ export async function generateEntryPoint(srcDir, outputPath = null) {
     meta,
     layouts,
     layoutMeta,
-    titles,
+    previews,
     hostShareableImports,
   })
 
@@ -558,8 +558,8 @@ export function shouldRegenerateForFile(file, srcDir, { libraryDirs = [] } = {})
   }
 
   // The foundation's data schemas — `schemas/<name>.<ext>` and `schemas.config.js`.
-  // The entry holds one thing read from one: the fields that make an entity's title, where the
-  // schema says (`foundation/entity-titles.js`), so another edit regenerates it unchanged. The dev
+  // The entry holds one thing read from one: the fields that stand for an entity, where the schema
+  // says (`foundation/entity-previews.js`), so another edit regenerates it unchanged. The dev
   // rebuild of a runtime-linked foundation (`dev/plugin.js`) writes the editor's schema.json too,
   // whose `dataSchemas` any schema change moves.
   if (rel.startsWith(`${SCHEMAS_PATH}/`)) {

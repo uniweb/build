@@ -66,22 +66,22 @@ describe('recordProjections', () => {
     const { indexes, entries, pages } = await recordProjections(content, {
       read: compiledData(dataRoot),
       locale: 'en',
-      titles: { talks: (talk) => `${talk.first} ${talk.last}` },
+      previews: { talks: (talk) => ({ title: `${talk.first} ${talk.last}` }) },
     })
     expect(indexes[0].group).toBe('talks')
     expect(entries.map(({ group, title, content: words }) => [group, title, words])).toEqual([['talks', 'Ada Lovelace', 'Lovelace']])
     expect(pages.map((page) => page.route)).toEqual(['/talks/ada'])
   })
 
-  test('a record is listed by what its data schema calls it, and its page’s markdown says nothing of it', async () => {
+  test('a record is listed by what its data schema says of it, and its page’s markdown says nothing of it', async () => {
     const { content, dataRoot } = talksSite([{ $name: 'ada', first: 'Ada', last: 'Lovelace', abstract: 'On engines.' }])
     const read = compiledData(dataRoot)
-    const named = await recordProjections(content, { read, locale: 'en', titles: { talks: (e) => `${e.first} ${e.last}` } })
-    expect(named.entries.map((entry) => entry.title)).toEqual(['Ada Lovelace'])
-    expect(named.pages[0].markdown).not.toContain('$title')
+    const named = await recordProjections(content, { read, locale: 'en', previews: { talks: (e) => ({ title: `${e.first} ${e.last}`, description: e.abstract }) } })
+    expect(named.entries.map((entry) => [entry.title, entry.excerpt])).toEqual([['Ada Lovelace', 'On engines.']])
+    expect(named.pages[0].markdown).not.toMatch(/\$title|\$description/)
     // CONTROL — with nothing to name it, by its file's name
     const plain = await recordProjections(content, { read, locale: 'en' })
-    expect(plain.entries.map((entry) => entry.title)).toEqual(['ada'])
+    expect(plain.entries.map((entry) => [entry.title, entry.excerpt])).toEqual([['ada', 'Ada Lovelace On engines.']])
     expect(plain.pages).toEqual(named.pages)
   })
 

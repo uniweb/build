@@ -488,7 +488,7 @@ export function siteContentPlugin(options = {}) {
   let showHidden = false
   let devHidden = null // what is hidden in the site, when this dev server last collected it
   let devDrafts = 0 // the site's draft records, when this dev server last compiled its queries
-  let titles = {} // what names each query's records, where their data schema says (`processQueries`)
+  let previews = {} // what stands for each query's records, where their data schema says (`processQueries`)
   let watcher = null
   let server = null
   let localeTranslations = {} // Cache: { locale: translations }
@@ -562,7 +562,7 @@ export function siteContentPlugin(options = {}) {
     // whose data schema resolves to nothing, as a push does, and compiles nothing.
     if (queries) console.log('[site-content] Materializing queries...')
     const drafts = new Set()
-    titles = {}
+    previews = {}
     const byQuery = await processQueries(resolvedSitePath, queries || {}, resolvedRecordsDir, basePath, {
       locale: resolveDefaultLocale(config ?? {}) ?? null,
       // ⭐ A draft record is left out here, as a hidden section is, unless this dev server was
@@ -571,7 +571,7 @@ export function siteContentPlugin(options = {}) {
       includeDrafts: showHidden,
       // each draft, kept or left out, for the line that says so (`hiddenNote`)
       drafts,
-      titles,
+      previews,
     })
     devDrafts = drafts.size
     await writeQueryFiles(resolvedSitePath, byQuery, queries)
@@ -733,7 +733,7 @@ export function siteContentPlugin(options = {}) {
     const read = localized
       ? (path) => (path.startsWith(`/${DATA_DIR}/`) ? localizedDataFile(locale, path.slice(DATA_DIR.length + 2)) : null)
       : compiledData(resolvedPublicDir)
-    const records = await recordProjections(content, { read, titles })
+    const records = await recordProjections(content, { read, previews })
     const file = (search ? searchFiles(content, records) : agentFiles(content, records)).find((f) => f.fileName === fileName)
     if (!file) return null
     const type = search ? 'application/json' : markdown ? 'text/markdown; charset=utf-8' : 'text/plain; charset=utf-8'
@@ -1514,7 +1514,7 @@ export function siteContentPlugin(options = {}) {
       // markdown, each record of a parametric page among them — by the rule every language's are
       // made by (`./projections.js`). Each other language's are written after the bundle, once its
       // records are translated (`i18n/index.js::buildLocalizedSite`).
-      const records = await recordProjections(finalContent, { read: compiledData(resolvedPublicDir), titles })
+      const records = await recordProjections(finalContent, { read: compiledData(resolvedPublicDir), previews })
       const projected = projectionFiles(finalContent, records)
       for (const { fileName, source } of projected) this.emitFile({ type: 'asset', fileName, source })
       for (const line of describeProjections(projected)) console.log(`[site-content] ${line}`)

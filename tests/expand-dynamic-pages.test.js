@@ -360,16 +360,20 @@ describe('a `multi` route field expands member-wise (ruled 2026-09-12 [Diego])',
   })
 })
 
-describe('an expanded page is named as the browser names it (`Website#entityTitle`)', () => {
-  const template = { route: '/team/:slug', isDynamic: true, paramName: 'slug', title: 'Member' }
+describe('an expanded page is shown as the browser shows it (`Website#entityPreview`)', () => {
+  const template = { route: '/team/:slug', isDynamic: true, paramName: 'slug', title: 'Member', seo: { image: '/og/team.png' } }
   const list = { route: '/team', isDynamic: false, fetch: { query: 'team', path: '/data/team.json', as: 'team' } }
-  const records = [{ $name: 'ada', first: 'Ada', last: 'Lovelace' }]
-  const titleWith = (foundations) => expandDynamicPages([list, template], parentData(records, 'team', '/team'), noop, undefined, { queries: { team: { schema: '@acme/member' } }, foundations })
-    .find((p) => p.route === '/team/ada').title
+  const records = [{ $name: 'ada', first: 'Ada', last: 'Lovelace', field: 'Engines', photo: '/ada.jpg' }]
+  const pageWith = (foundations) => {
+    const { title, description, seo } = expandDynamicPages([list, template], parentData(records, 'team', '/team'), noop, undefined, { queries: { team: { schema: '@acme/member' } }, foundations })
+      .find((p) => p.route === '/team/ada')
+    return JSON.parse(JSON.stringify({ title, description, seo }))
+  }
 
   it('by the foundation\u2019s function for its type, else by the usual names', () => {
-    expect(titleWith([{ default: { titles: { '@/member': (e) => `${e.first} ${e.last}` } } }])).toBe('Ada Lovelace')
-    // CONTROL \u2014 with none, the last of the usual names is the file's
-    expect(titleWith([{ default: {} }])).toBe('ada')
+    const preview = (e) => ({ title: `${e.first} ${e.last}`, description: e.field, thumbnail: e.photo })
+    expect(pageWith([{ default: { previews: { '@/member': preview } } }])).toEqual({ title: 'Ada Lovelace', description: 'Engines', seo: { image: '/ada.jpg', thumbnail: true } })
+    // CONTROL \u2014 with none, the last of the usual names is the file's, and the page keeps its own picture
+    expect(pageWith([{ default: {} }])).toEqual({ title: 'ada', seo: { image: '/og/team.png' } })
   })
 })

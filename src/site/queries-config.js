@@ -36,7 +36,7 @@ import { isBackendModel } from '../backend-models.js'
 import { detectFoundationType, parseCatalogRef } from './foundation-ref.js'
 import { readRegisteredFoundation } from './registered-foundation.js'
 import { buildDataSchemaMap, SCHEMA_NOT_FOUND } from '../resolve-data-schema.js'
-import { schemaTitle } from '../foundation/entity-titles.js'
+import { schemaPreview } from '../foundation/entity-previews.js'
 import { resolveFoundationSrcPath } from '../utils/foundation-source-root.js'
 import { buildSchema, loadFoundationConfig } from '../schema.js'
 import { defaultSectionType } from '@uniweb/core/section-type'
@@ -473,18 +473,18 @@ export async function resolveRecordSchemas(siteRoot, refs, opts = {}) {
 }
 
 /**
- * By query name, the function that names its records, for each query whose data schema says which
- * fields make a title (`schemaTitle`). What compiling the queries fills in for its caller
- * (`processQueries`'s `titles`), for a step that compiles none.
+ * By query name, the function that previews its records, for each query whose data schema says which
+ * fields stand for one (`schemaPreview`). What compiling the queries fills in for its caller
+ * (`processQueries`'s `previews`), for a step that compiles none.
  *
  * @param {string} siteRoot
  * @param {Object} [queries] - the site's `config.queries`
  * @returns {Promise<Object>}
  */
-export async function queryTitles(siteRoot, queries) {
+export async function queryPreviews(siteRoot, queries) {
   const typed = Object.entries(queries || {}).filter(([, query]) => typeof query?.schema === 'string')
   const { schemas } = await resolveRecordSchemas(siteRoot, typed.map(([, query]) => query.schema))
-  return Object.fromEntries(typed.map(([name, query]) => [name, schemaTitle(schemas[query.schema])]).filter(([, named]) => named))
+  return Object.fromEntries(typed.map(([name, query]) => [name, schemaPreview(schemas[query.schema])]).filter(([, preview]) => preview))
 }
 
 /** Whether a scoped ref resolves on disk — a package of the foundation's workspace or a library. */

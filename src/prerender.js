@@ -23,8 +23,8 @@ import {
   deriveCacheKey,
   evaluateQuery,
 } from '@uniweb/core'
-import { titleFor } from '@uniweb/core/data-keys'
-import { isDynamicRoute, recordTitle, recordImage, recordDescription, routePatternToRegex, routeFieldOf } from '@uniweb/core/route-match'
+import { previewFor } from '@uniweb/core/data-keys'
+import { isDynamicRoute, applyRecordHead, routePatternToRegex, routeFieldOf } from '@uniweb/core/route-match'
 import DataStore from '@uniweb/core/datastore'
 import { DEFAULT_ICON_BASE } from '@uniweb/core/icon-corpus'
 import { executeFetch, mergeDataIntoContent, toFetchList } from './site/data-fetcher.js'
@@ -405,8 +405,8 @@ export function expandDynamicPages(pages, fetched, onProgress = () => {}, stats 
     // The field the route query binds the URL's last segment to, if any — else `[slug]` names `$name`.
     const query = queries?.[route.config?.query ?? key]
     const field = routeFieldOf(query)
-    // What names an entity of the query's type, where a foundation has it (`Website#entityTitle`).
-    const named = titleFor(query?.schema, foundations)
+    // What stands for an entity of the query's type, where a foundation says (`Website#entityPreview`).
+    const preview = previewFor(query?.schema, foundations)
 
     onProgress(`  Expanding ${page.route} → ${items.length} pages from ${key}`)
 
@@ -486,19 +486,10 @@ export function expandDynamicPages(pages, fetched, onProgress = () => {}, stats 
           paramValue: binding.paramValue,
         }
 
-        // The record names the page by the rule the SPA and the search index read
-        // (`entityTitle`). ⛔ Until 2026-09-14 this read `title` alone, so a person record's
-        // page kept the template's own title.
-        const title = named?.(item) || recordTitle(item)
-        if (title) concretePage.title = title
-        // Described by the SPA's rule too (`recordDescription`): text only. ⛔ Until 2026-11-06 a
-        // rich-text `description` was taken as it came, and the page's meta description read
-        // `[object Object]`.
-        const description = recordDescription(item)
-        if (description) concretePage.description = description
-        // ⭐ And its picture is what a link to the page shows (`recordImage`) — the SPA's rule.
-        const image = recordImage(item)
-        if (image) concretePage.seo = { ...(concretePage.seo || {}), image }
+        // The record gives the page its title, its description and its shared picture, by the SPA's own
+        // rule. ⛔ Until 2026-09-14 this read `title` alone, so a person record's page kept the
+        // template's own title, and until 2026-11-06 a rich-text `description` was `[object Object]`.
+        applyRecordHead(concretePage, item, preview?.(item))
 
         expandedPages.push(concretePage)
       }
