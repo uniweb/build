@@ -98,7 +98,7 @@ const nameOf = (ref) => ref.slice(ref.indexOf('/'))
  *
  * ⭐ A type of its own counts whether or not a section names it: a data key with no type (`galas: {}`)
  * shows whatever its query reads. ⛔ In uniweb 1.44.18 only the declared ones did, so the page about such
- * an entity went by its file's name while the site's search, which reads the schemas, had its title.
+ * an entity went by its handle (`$name`) while the site's search, which reads the schemas, had its title.
  *
  * ⭐ A type with no preview is held as `null` where another of the same name has one. A site's `@/event` is
  * matched with any scope's (`sameSchema`), so without it `@std/event` would be shown by `@/event`'s fields.
@@ -143,10 +143,10 @@ export function previewsSource(previews) {
 
 /**
  * The foundation's own types that a section receives ONE entity of (`single: true`) and nothing names: no
- * title in a `preview`, and no field called `title` or `name`. A page about one goes by its file's name, or
- * by the page's own title. For the foundation's build to say to its developer, who can edit these: another
- * package's type is that package's to title. A type marked `linkable: false`, such as a menu or a
- * site's settings, is no entity that has a page.
+ * title in a `preview`, and no field called `title` or `name`. A page about one goes by what the site's
+ * folder calls it, its label or its name (`recordTitle`), or by the page's own title. For the foundation's
+ * build to say to its developer, who can edit these: another package's type is that package's to title. A
+ * type marked `linkable: false`, such as a menu or a site's settings, is no entity that has a page.
  *
  * @param {Object} components - discovered section types, by name
  * @param {Object} schemas - the normalized schemas, by ref

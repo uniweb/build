@@ -508,7 +508,7 @@ export function foundationBuildPlugin(options = {}) {
       for (const { ref, types } of untitledTypes(schema, schema.dataSchemas || {})) {
         console.warn(
           `[uniweb] ${types.join(', ')} show${types.length > 1 ? '' : 's'} one ${ref}, whose schema has no 'title' or 'name' field. ` +
-            "A page about one goes by its file's name, or by the page's own title. " +
+            "A page about one goes by the label or the name it has among the site's records, or by the page's own title. " +
             'To name it by its fields, say which in the schema: preview: { title: [first_name, family_name] }.'
         )
       }
