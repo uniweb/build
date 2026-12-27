@@ -372,7 +372,7 @@ describe('an expanded page is shown as the browser shows it (`Website#entityPrev
 
   it('by the foundation\u2019s function for its type, else by the usual names', () => {
     const preview = (e) => ({ title: `${e.first} ${e.last}`, description: e.field, thumbnail: e.photo })
-    expect(pageWith([{ default: { previews: { '@/member': preview } } }])).toEqual({ title: 'Ada Lovelace', description: 'Engines', seo: { image: '/ada.jpg', thumbnail: true } })
+    expect(pageWith([{ default: { previews: { '@/member': preview } } }])).toEqual({ title: 'Ada Lovelace', description: 'Engines', seo: { image: '/ada.jpg', narrowImage: true } })
     // CONTROL \u2014 with none, the last of the usual names is the file's, and the page keeps its own picture
     expect(pageWith([{ default: {} }])).toEqual({ title: 'ada', seo: { image: '/og/team.png' } })
   })
