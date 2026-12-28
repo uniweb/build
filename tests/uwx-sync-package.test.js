@@ -282,6 +282,17 @@ describe('emitSyncPackages — baseVersions (the push staleness gate)', () => {
     expect(manifestOf(pkg.siteContent.buffer).entries[0].base_version).toBeUndefined()
   })
 
+  // ⛔ Until 2026-12-28 the folder went with none: its document names no entity, and nothing said which one
+  // it was. A backend replaces a folder sent with none, so a push undid what the app had done to the records.
+  it('⭐ stamps the site’s folder, whose document names no $uuid, once the caller says which entity it is', async () => {
+    const baseVersions = { 'u-folder': 'V9' }
+    const folderOf = (pkg) => manifestOf(pkg.records.buffer).entries.find((e) => e.file === 'entities/folder.json')
+    const pkg = await emitSyncPackages(SITE, { backend: ORIGIN, baseVersions, folderUuid: 'u-folder' })
+    expect(folderOf(pkg).base_version).toBe('V9')
+    expect(JSON.parse(readZip(pkg.records.buffer).get('entities/folder.json').toString('utf8'))).not.toHaveProperty('$uuid')
+    expect(folderOf(await emitSyncPackages(SITE, { backend: ORIGIN, baseVersions })).base_version).toBeUndefined() // CONTROL
+  })
+
   it('does not perturb the entity body or its content hash — the token is manifest-only', async () => {
     writeSiteEntityUuid(SITE, ORIGIN, 'u-site-1')
     const plain = await emitSyncPackages(SITE, { backend: ORIGIN })

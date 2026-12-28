@@ -17,7 +17,8 @@
 //     query: a query has no directory, and which query selects a record is not a
 //     fact about it.
 //   - an existing local file carrying the same `$uuid` is edited in place, what the pull
-//     did not change left as its author wrote it (`writeRecordFile`);
+//     did not change left as its author wrote it (`writeRecordFile`), under the name the
+//     folder gives its record (`./record-names.js`);
 //     otherwise a new single-record file is placed at `<slug>.<ext>`, its format
 //     matched to the schema folder's existing files, else markdown when the schema
 //     has a content body field, else YAML.
@@ -54,6 +55,8 @@ import { unresolveSelfScope, ownSchemaNames, refuseOrgOption } from './self-scop
 import { parseCatalogRef } from '../site/foundation-ref.js'
 import { labelForFile } from '../site/entry-label.js'
 import { LINK_MODEL, writeLinkRecords } from './link-records.js'
+import { followRecordNames, isRecordFileName, recordFilesNamed } from './record-names.js'
+import { collectHeldEntries, entryInFiles } from './folder.js'
 import { FILE_MODEL, filesToPull } from './file-records.js'
 import { parseBibtex } from '@citestyle/bibtex'
 import { createTranslationCollector, writeLocaleTranslations, writeFreeformTranslations, writeKept } from './locale-sync.js'
@@ -188,8 +191,12 @@ function defaultFormat(poolDir, declaration) {
 // are walked; the collection is the NEAREST enclosing branch segment (correct for
 // the default one-branch-per-collection org; a deeply nested virtual org may
 // differ — see the module header).
-export function indexFolder(folderDoc) {
+// ⭐ A record the app keeps in several places is read at the one the files hold (`folder.js::entryInFiles`,
+// `banked` being the placements the last sync banked), else at the first, by whose name a records service
+// answers it (measured 2026-12-28). Until then the last place read here won.
+export function indexFolder(folderDoc, banked = {}) {
   const byUuid = new Map()
+  const inFiles = entryInFiles(folderDoc, banked)
   const walk = (nodes, folderPath) => {
     for (const node of nodes || []) {
       if (node?.kind === 'branch') {
@@ -198,7 +205,7 @@ export function indexFolder(folderDoc) {
         // `entry` is `{ schema, entity: <uuid> }`; tolerate a bare uuid defensively.
         const uuid = typeof node.entry === 'object' ? node.entry.entity : node.entry
         const schema = typeof node.entry === 'object' ? node.entry.schema : undefined
-        if (uuid) byUuid.set(uuid, { folderPath, slug: node.name, schema })
+        if (uuid && (inFiles.get(uuid) ?? node) === node) byUuid.set(uuid, { folderPath, slug: node.name, schema })
       } else if (node?.kind === 'link' && typeof node.$uuid === 'string' && node.$uuid) {
         // ⭐ A link entry is a record of `@uniweb/link`, its identity the item's own
         // (`./link-records.js`).
@@ -591,6 +598,10 @@ export function declarationsToQueriesYml({ document, siteRoot, scope, foundation
  * ⛔ A PULL THAT CARRIED NO FOLDER, or one with a placed record that was not written
  * locally, leaves the file alone: it has nothing true to write.
  *
+ * ⭐ A RECORD IS WRITTEN IN ONE PLACE, since `folder.yml` holds no other (`site/records-config.js`): the
+ * one the files had it in, while the folder still does (`folder.js::entryInFiles`). The rest are the app's,
+ * returned in `placedAgain` and left as they are by a push (`folder.js::collectHeldEntries`).
+ *
  * @param {object} params
  * @param {object} params.folderDoc - the stored `@uniweb/folder` document
  * @param {string} params.siteRoot
@@ -598,19 +609,24 @@ export function declarationsToQueriesYml({ document, siteRoot, scope, foundation
  *        under `records/` of the file just written for it. Supplied by
  *        `recordsToProject`, which is the only thing that knows the extension
  *        each record landed with.
- * @returns {{ status: 'updated'|'unchanged'|'removed'|'skipped', entries: Array, warnings: string[], file: string }}
+ * @param {Record<string,string>} [params.banked] - the placements the last sync banked (`sync.json`'s
+ *        `folders`), which say where the files keep a record the app shows in several places
+ * @returns {{ status: 'updated'|'unchanged'|'removed'|'skipped', entries: Array, warnings: string[], file: string, placedAgain: Array<{ path: string|null, name: string, at: string }> }}
  *   `file` is where the organization lives, as the author would write it
  */
-export function folderToFolderYml({ folderDoc, siteRoot, poolPathByUuid, sourceLocale = siteSourceLocale(siteRoot) }) {
+export function folderToFolderYml({ folderDoc, siteRoot, poolPathByUuid, sourceLocale = siteSourceLocale(siteRoot), banked = {} }) {
   const warnings = []
   const { abs, rel: file } = folderYmlPath(siteRoot)
-  if (!folderDoc) return { status: 'skipped', entries: [], warnings, file }
+  if (!folderDoc) return { status: 'skipped', entries: [], warnings, file, placedAgain: [] }
   let unplaceable = false
+  const heldEntries = collectHeldEntries(folderDoc, banked)
+  const held = new Set(heldEntries.map(({ entry }) => entry))
+  const placedAgain = heldEntries.map(({ at, entry }) => ({ path: poolPathByUuid.get(entry.entry?.entity ?? entry.entry) ?? null, name: entry.name, at }))
 
   const walk = (nodes, inBranch) => {
     const out = []
     for (const node of nodes || []) {
-      if (!node || typeof node !== 'object') continue
+      if (!node || typeof node !== 'object' || held.has(node)) continue
       if (node.kind === 'branch') {
         const entry = { folder: node.name }
         // A folder's label, as a record entry's below: on the wire a map of languages;
@@ -671,9 +687,9 @@ export function folderToFolderYml({ folderDoc, siteRoot, poolPathByUuid, sourceL
   }
 
   const entries = walk(folderDoc.contents, false)
-  if (unplaceable) return { status: 'skipped', entries: [], warnings, file }
+  if (unplaceable) return { status: 'skipped', entries: [], warnings, file, placedAgain }
   if (existsSync(abs) && organizesAlike({ abs, entries, siteRoot, poolPathByUuid })) {
-    return { status: 'unchanged', entries, warnings, file }
+    return { status: 'unchanged', entries, warnings, file, placedAgain }
   }
   // Said when it replaces a developer's pattern: a record they add from here is placed by nothing.
   if (existsSync(abs) && holdsPattern(abs)) {
@@ -683,11 +699,11 @@ export function folderToFolderYml({ folderDoc, siteRoot, poolPathByUuid, sourceL
     )
   }
   if (entries.length === 0) {
-    if (!existsSync(abs)) return { status: 'unchanged', entries, warnings, file }
+    if (!existsSync(abs)) return { status: 'unchanged', entries, warnings, file, placedAgain }
     unlinkSync(abs)
-    return { status: 'removed', entries, warnings, file }
+    return { status: 'removed', entries, warnings, file, placedAgain }
   }
-  return { status: writeRecordsConfig(siteRoot, entries), entries, warnings, file }
+  return { status: writeRecordsConfig(siteRoot, entries), entries, warnings, file, placedAgain }
 }
 
 /**
@@ -771,7 +787,7 @@ function holdsPattern(abs) {
  * @param {string} [params.opts.sourceLocale]
  * @param {boolean} [params.opts.prune] - remove the file of a record this backend held and no longer
  *        holds, and its mapping: a record removed in the app (`removed`)
- * @returns {{ updated: string[], placed: string[], unchanged: string[], removed: string[], skipped: object[], warnings: string[], locales: object }}
+ * @returns {{ updated: string[], placed: string[], unchanged: string[], removed: string[], renamed: Array<{ from: string, to: string }>, skipped: object[], warnings: string[], locales: object }}
  */
 export function recordsToProject({ folderDoc, recordDocs = [], siteRoot, opts = {} }) {
   // The site's language, as its `site.yml` says it — written by the pull of the site's content, which
@@ -793,7 +809,10 @@ export function recordsToProject({ folderDoc, recordDocs = [], siteRoot, opts = 
     throw new Error('uwx/records-project: opts.resolveDeclaration(modelName) is required')
   }
 
-  const folderIndex = indexFolder(folderDoc)
+  const backendState = opts.backend ? readBackendState(siteRoot, opts.backend) : {}
+  // Where the files keep each record, for one the app keeps in several places (`entryInFiles`).
+  const banked = backendState.folders || {}
+  const folderIndex = indexFolder(folderDoc, banked)
   // ⭐ A REFERENCE IS WRITTEN AS THE NAME OF THE RECORD IT POINTS AT — `speaker: ada` —
   // which is what a push resolves back to this backend's uuid. The folder names every
   // record of the site; a reference to a record it does not hold (or holds under another
@@ -816,7 +835,6 @@ export function recordsToProject({ folderDoc, recordDocs = [], siteRoot, opts = 
   const unchanged = []
   const skipped = []
   const warnings = []
-  const backendState = opts.backend ? readBackendState(siteRoot, opts.backend) : {}
   // ⛔ PUT THE AUTHOR'S ASSET PATHS BACK BEFORE ANYTHING IS RENDERED — the step the
   // content lane takes (`site-project.js`), for the same reason. A pushed record goes
   // up with the serve URL the push put where its author wrote `/images/x.png`, and it
@@ -859,6 +877,26 @@ export function recordsToProject({ folderDoc, recordDocs = [], siteRoot, opts = 
     return { ...m, at: resolve(recordsRoot, ...m.dirs), ownerOwnId: new Map(Object.entries(ownerMap).map(([o, t]) => [t, o])) }
   })
   const leftToOwner = []
+
+  // ⭐ A RECORD THE APP GAVE ANOTHER IDENTIFIER TAKES IT HERE, before anything is read or written by
+  // its name (`./record-names.js`): its file and its translations first, then every reference to it.
+  const filesByOwnId = recordFilesByOwnId(recordsRoot, new Set(mounts.map((m) => m.at)))
+  const named = followRecordNames({
+    siteRoot,
+    recordsRoot,
+    wanted: [...folderIndex].flatMap(([theirs, { slug, schema }]) => {
+      const path = schema === FILE_MODEL ? null : filesByOwnId.get(ownIdByTheirs.get(theirs) || theirs)
+      return path && slug ? [{ path, name: slug }] : []
+    }),
+  })
+  const movedHere = new Set(named.renamed.map(({ to }) => to))
+  for (const { path, name, by } of named.left) {
+    warnings.push(
+      `${relative(siteRoot, path)}: the app calls this record "${name}", ` +
+        (by ? `the name of ${relative(siteRoot, by)}, so its file keeps the name it had` : 'which no file can be called, so its file keeps the name it had') +
+        ' — and a push from here gives the record that name back. Give it another identifier in the app, then pull again.'
+    )
+  }
 
   for (const document of recordDocs) {
     const where = locate(document, folderIndex)
@@ -919,6 +957,19 @@ export function recordsToProject({ folderDoc, recordDocs = [], siteRoot, opts = 
       // folder of a query typed by its data key as the Model (`typedQueryFolders`) — a clone's.
       const home = existsSync(poolDir) ? poolDir : readingAs(schema)[0] || keyFolders.get(schema) || poolDir
       format = defaultFormat(home, declaration)
+      if (!isRecordFileName(where.slug)) {
+        skipped.push({ uuid: document.$uuid, slug: where.slug, reason: 'no file can have its identifier for a name. Give it another in the app' })
+        continue
+      }
+      // ⛔ NEVER OVER ANOTHER RECORD'S FILE. The app lets two records have one name, and a file here can
+      // be only one of them. One with no `$uuid` is taken for this record, whose line was lost: writing it
+      // back is what a pull is for (`sync-package.js`, "is gone from its file"). Until 2026-12-28 the second
+      // of two was written over the first, which the next push then took off the site.
+      const taken = recordFilesNamed(join(home, where.slug)).find((p) => ![undefined, null, ownId].includes(readFileUuid(p, formatForExt(extname(p).toLowerCase()))))
+      if (taken) {
+        skipped.push({ uuid: document.$uuid, slug: where.slug, reason: `${relative(siteRoot, taken)} is another record of that name. Give one of them another identifier in the app` })
+        continue
+      }
       filePath = join(home, where.slug + EXT_FOR_FORMAT[format])
       isNew = true
     }
@@ -953,7 +1004,7 @@ export function recordsToProject({ folderDoc, recordDocs = [], siteRoot, opts = 
       skipped.push({ uuid: document.$uuid, slug: where.slug, reason: err.message })
       continue
     }
-    if (status === 'unchanged') unchanged.push(filePath)
+    if (status === 'unchanged' && !movedHere.has(filePath)) unchanged.push(filePath)
     else if (isNew) placed.push(filePath)
     else updated.push(filePath)
     // Keyed by THEIR uuid: the folder document references records in the backend's
@@ -977,8 +1028,8 @@ export function recordsToProject({ folderDoc, recordDocs = [], siteRoot, opts = 
   for (const [theirs, rel] of linked.pathByUuid) poolPathByUuid.set(theirs, rel)
   Object.assign(learned, linked.learned)
   placed.push(...linked.placed)
-  updated.push(...linked.updated)
-  unchanged.push(...linked.unchanged)
+  updated.push(...linked.updated, ...linked.unchanged.filter((p) => movedHere.has(p)))
+  unchanged.push(...linked.unchanged.filter((p) => !movedHere.has(p)))
   warnings.push(...linked.warnings)
   // ⭐ AND ITS FILE ENTRIES (`./file-records.js`): where each file lands in `records/uniweb/file/`,
   // placed like any record — the bytes are the CLI's to fetch (`fileDownloads`), as it fetches media.
@@ -1027,7 +1078,7 @@ export function recordsToProject({ folderDoc, recordDocs = [], siteRoot, opts = 
     }
   }
 
-  const records = folderToFolderYml({ folderDoc, siteRoot, poolPathByUuid, sourceLocale })
+  const records = folderToFolderYml({ folderDoc, siteRoot, poolPathByUuid, sourceLocale, banked })
   warnings.push(...records.warnings)
   for (const path of keptBib) {
     warnings.push(`${relative(siteRoot, path)}: a pull does not rewrite a BibTeX file — its records are kept as they are.`)
@@ -1049,6 +1100,11 @@ export function recordsToProject({ folderDoc, recordDocs = [], siteRoot, opts = 
 
   return {
     updated, placed, unchanged, removed, skipped, warnings, locales, freeform, records: records.status, recordsFile: records.file,
+    // The files that took the name the app gave their record, `{ from, to }` each: `to` is in `updated`.
+    renamed: named.renamed,
+    // The places the app gives a record beside the one `folder.yml` says, `{ path, name, at }` each: kept on
+    // the site as they are (`./folder.js::collectHeldEntries`).
+    placedAgain: records.placedAgain,
     // The file records' bytes to fetch — `{ url, path, poolPath }` each (`./file-records.js`).
     fileDownloads: pulledFiles.downloads,
     // Mounted records, another site's files, which this pull read and left as they are.

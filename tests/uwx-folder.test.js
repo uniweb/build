@@ -5,7 +5,7 @@ import { buildFolderEntity, collectFolderItemUuids } from '../src/uwx/folder.js'
 // handle); an already-minted one by the entity_ref open form
 // `entry: { schema, entity: uuid }`.
 // The folder carries NO `$uuid` of its own — the backend owns the site's folder,
-// keyed by the site-content uuid, so the framework never holds a folder uuid.
+// keyed by the site-content uuid, so no file names one.
 //
 // ⭐ THE TREE IS AUTHORED, in `records/folder.yml`, and `folderNodes` is what its
 // resolver produced. It used to be DERIVED — one branch per collection — so these

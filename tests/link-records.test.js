@@ -196,14 +196,14 @@ describe('a pull writes each link entry back as its file', () => {
     expect(JSON.parse(read('sync.json')).backends['http://b'].records).toMatchObject({ T1: 'T1', T2: 'T2' })
   })
 
-  it('a link it holds is found by its own id, and only its url is rewritten', () => {
+  it('a link it holds is found by its own id: its url is rewritten, under the name the folder gives', () => {
     rmSync(join(SITE, 'records'), { recursive: true, force: true })
     w('records/uniweb/link/my-video.json', { $uuid: 'OWN', url: 'https://old.example' })
     w('sync.json', { backends: { 'http://b': { records: { OWN: 'T1' } } } })
     pull()
-    expect(JSON.parse(read('records/uniweb/link/my-video.json'))).toEqual({ $uuid: 'OWN', url: 'https://www.youtube.com/watch?v=abc' })
-    expect(existsSync(join(SITE, 'records/uniweb/link/launch-video.yml'))).toBe(false)
-    expect(read('records/folder.yml')).toContain('uniweb/link/my-video.json')
+    expect(JSON.parse(read('records/uniweb/link/launch-video.json'))).toEqual({ $uuid: 'OWN', url: 'https://www.youtube.com/watch?v=abc' })
+    expect(['launch-video.yml', 'my-video.json'].filter((f) => existsSync(join(SITE, 'records/uniweb/link', f)))).toEqual([])
+    expect(read('records/folder.yml')).toContain('uniweb/link/launch-video.json')
   })
 
   it('⛔ a file of that name holding another link is not written over', () => {

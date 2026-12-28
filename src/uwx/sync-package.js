@@ -9,7 +9,7 @@
 // The verb POSTs each to its own route (site-content first — the site is born there;
 // then the folder, keyed by the site-content uuid). The folder carries no uuid of its
 // own: the backend owns the site's `@uniweb/folder` and resolves it from the
-// site-content uuid. Returning two separable packages keeps the producer pure of the
+// site-content uuid. The version it descends from goes beside it (`folderUuid`). Returning two separable packages keeps the producer pure of the
 // HTTP/ordering concern.
 //
 // "Send only changed" spans both lanes via one content-hash map (the sync-cache):
@@ -26,7 +26,7 @@ import { recordItemLists, hasListItems, stampRecordItems } from './record-items.
 import { ASSET_SLOTS } from '@uniweb/semantic-parser'
 import { fileRecordUploads } from './file-records.js'
 import { locatedMediaSink } from './located-media.js'
-import { buildFolderEntity } from './folder.js'
+import { buildFolderEntity, FOLDER_MODEL_NAME } from './folder.js'
 import { siteProjectToDocument } from './site.js'
 import { siteBlueprintChecks, refuseMisfitMappings } from './blueprint.js'
 import { siteSourceLocale } from './source-locale.js'
@@ -49,8 +49,14 @@ const cacheKey = (entity) => `${entity.model} ${entity.id}`
 // uuid→version map (the sync-cache); an entity the map doesn't know is left
 // unconditional rather than guessed at. See entity-document.js for what the
 // token means on the wire.
-const withBaseVersion = (baseVersions, itemBaseVersions, { every = false } = {}) => (entity) => {
-  const uuid = entity?.document?.$uuid
+//
+// ⭐ THE SITE'S FOLDER NAMES NO `$uuid`, SO ITS CALLER SAYS WHICH IT IS (`folderUuid`). The folder is
+// the pool of records its owner keeps in the app, and a push replaces it whole: with its version, one
+// changed there since this copy last took it is refused. ⛔ Until 2026-12-28 it went with none, though
+// the caller held it, so a push or a publish took every record added in the app since the last pull off
+// the live site, and moved and renamed the rest back, with nothing said (measured on a local backend).
+const withBaseVersion = (baseVersions, itemBaseVersions, { every = false, folderUuid = null } = {}) => (entity) => {
+  const uuid = entity?.document?.$uuid ?? (entity?.model === FOLDER_MODEL_NAME ? folderUuid : null)
   const v = uuid ? baseVersions[uuid] : null
   // Per-item preconditions.
   //
@@ -66,7 +72,8 @@ const withBaseVersion = (baseVersions, itemBaseVersions, { every = false } = {})
   // deleted by today's rule anyway, and nothing else was sent a version.
   //
   // Any other entity: narrowed to the units it carries, as before — the records lane
-  // is gated by its entity version, and sends none.
+  // is gated by its entity versions, the folder's among them, and sends none. (A folder item's own
+  // version does not move when it is put in another sub-folder: measured 2026-12-28.)
   let items = null
   if (itemBaseVersions && Object.keys(itemBaseVersions).length) {
     items = {}
@@ -344,6 +351,11 @@ function rewriteEntityAssets(node, map, ids, bare = null) {
  *        `entries[].base_version`; the backend refuses the whole package
  *        atomically if its stored version has moved. Omit the map (or an entry)
  *        to push unconditionally — that IS the force path.
+ * @param {string|null} [opts.folderUuid] - the uuid of the site's folder on that backend, whose
+ *        document names none, so that its version is sent too: a folder that changed there since this
+ *        copy last took it (a record added, moved or renamed in the app) refuses the push.
+ * @param {Array} [opts.heldEntries] - the places the app gives a record beside the one
+ *        `records/folder.yml` can say (`folder.js::collectHeldEntries`), kept as they are.
  * @param {boolean} [opts.includeSite]    - include the site-content lane (default true)
  * @param {object} [opts.injectInfo]      - deploy-derived `info.*` to stamp on the
  *        site-content document. ⭐ TODAY THAT IS `{ foundation }` AND NOTHING ELSE —
@@ -403,7 +415,7 @@ export async function emitSyncPackages(siteRoot, opts = {}) {
   const sourceLocale = opts.sourceLocale || siteSourceLocale(siteRoot)
   const priorHashes = opts.priorHashes || {}
   const sendAll = !!opts.sendAll
-  const stamp = withBaseVersion(opts.baseVersions || {}, opts.itemBaseVersions || {})
+  const stamp = withBaseVersion(opts.baseVersions || {}, opts.itemBaseVersions || {}, { folderUuid: opts.folderUuid ?? null })
   const stampSite = withBaseVersion(opts.baseVersions || {}, opts.itemBaseVersions || {}, { every: true })
   const exporter = opts.exporter
   const exportedAt = opts.exportedAt
@@ -463,6 +475,8 @@ export async function emitSyncPackages(siteRoot, opts = {}) {
     // the unchanged records and re-sends the folder ALONE, so the folder is exactly
     // the payload whose item identity has to survive.
     ...(opts.folderItemUuids ? { itemUuids: opts.folderItemUuids } : {}),
+    // The places the app gives a record beside the one `folder.yml` does, which this push leaves as they are.
+    ...(opts.heldEntries?.length ? { heldEntries: opts.heldEntries } : {}),
   })
   // ⚠️ A placement that produced no entity is dropped by the builder rather than
   // sent pointing at nothing — but it must still be SAID. `buildRecordEntities`

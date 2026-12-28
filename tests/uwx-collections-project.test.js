@@ -135,7 +135,8 @@ describe('recordsToProject — placement', () => {
 })
 
 describe('recordsToProject — update in place by $uuid', () => {
-  it('re-renders over an existing file matched by $uuid, preserving its format and filename', () => {
+  // ⛔ It kept its filename too until 2026-12-28, so a push undid a name given in the app (`uwx-record-renamed.test.js`).
+  it('re-renders over an existing file matched by $uuid, in its format, under the name the folder gives', () => {
     // Existing file: a different filename than the slug, in YAML, carrying U2.
     mkdirSync(join(dir, 'records/acme/article'), { recursive: true })
     const existing = join(dir, 'records/acme/article/legacy-name.yml')
@@ -152,9 +153,10 @@ describe('recordsToProject — update in place by $uuid', () => {
     })
 
     // Updated the existing file (not placed a new fresh.md); stayed YAML.
-    expect(report.updated).toEqual([existing])
-    expect(existsSync(join(dir, 'records/acme/article/fresh.md'))).toBe(false)
-    expect(yaml.load(readFileSync(existing, 'utf8'))).toEqual({ $uuid: 'U2', title: 'New Title', body: '\nbody\n' })
+    const renamed = join(dir, 'records/acme/article/fresh.yml')
+    expect(report.updated).toEqual([renamed])
+    expect([existing, join(dir, 'records/acme/article/fresh.md')].filter((p) => existsSync(p))).toEqual([])
+    expect(yaml.load(readFileSync(renamed, 'utf8'))).toEqual({ $uuid: 'U2', title: 'New Title', body: '\nbody\n' })
   })
 
   it('is idempotent — a second projection reports unchanged', () => {

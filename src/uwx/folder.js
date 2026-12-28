@@ -47,8 +47,9 @@
 //
 // The folder carries NO `$uuid` of its own: the backend owns the site's
 // `@uniweb/folder` and resolves it from the site-content uuid (the folder sync lane
-// is keyed by the site's uuid on that backend, from `sync.json`). The framework
-// never holds a folder uuid.
+// is keyed by the site's uuid on that backend, from `sync.json`), so no document
+// here names one. The CLI keeps which entity it is beside the version it last took of it,
+// in its cache, so that a push says what its folder descends from (`readFolderTaken`).
 
 import { labelOnWire } from '../site/entry-label.js'
 import { linkLeaf } from './link-records.js'
@@ -209,14 +210,19 @@ function walkFolderItems(contents, cb, prefix = '') {
  * schemas can (`article/intro`, `person/intro`), and keyed by `intro` both would
  * have been stamped with one uuid on the next push.
  *
+ * ⭐ A record the app keeps in several places is keyed by the one the files hold (`entryInFiles`): each
+ * other entry carries its own `$uuid` (`collectHeldEntries`).
+ *
  * @param {object} doc - a stored `@uniweb/folder` document (`{ contents: [...] }`)
+ * @param {Record<string,string>} [banked] - the placements the last sync banked, as this returns them
  * @returns {Record<string,string>} key → `$uuid` — `@<record uuid>`, or a `name` chain
  */
-export function collectFolderItemUuids(doc) {
+export function collectFolderItemUuids(doc, banked = {}) {
   const out = {}
+  const inFiles = entryInFiles(doc, banked)
   walkFolderItems(doc?.contents, ({ path, unique, record }, item) => {
     if (typeof item.$uuid !== 'string' || !item.$uuid) return
-    if (record) out[`@${record}`] = item.$uuid
+    if (record && inFiles.get(record) === item) out[`@${record}`] = item.$uuid
     if (unique) out[path] = item.$uuid
   })
   return out
@@ -239,6 +245,79 @@ export function collectFolderRecordTypes(doc) {
     }
   })
   return out
+}
+
+/**
+ * Which of a record's entries is the one its project's files hold: the one they held at the last sync,
+ * while the folder still has it, else the first. So a second place given in the app changes no file.
+ *
+ * @param {object} doc - a stored `@uniweb/folder` document
+ * @param {Record<string,string>} [banked] - the placements the last sync banked (`collectFolderItemUuids`)
+ * @returns {Map<string, object>} record uuid → its entry in the document
+ */
+export function entryInFiles(doc, banked = {}) {
+  const chosen = new Map()
+  walkFolderItems(doc?.contents, ({ record }, item) => {
+    if (record && (!chosen.has(record) || (item.$uuid && item.$uuid === banked?.[`@${record}`]))) chosen.set(record, item)
+  })
+  return chosen
+}
+
+/**
+ * ⭐ A RECORD THE APP KEEPS IN SEVERAL PLACES. Its owner can show one record in another sub-folder and
+ * leave it where it is, while `records/folder.yml` places a record once (`site/records-config.js`). So
+ * one place is the files' (`entryInFiles`), and every other is the app's: read here from the folder a
+ * pull or a push brought, and put back by the next push (`putBackHeldEntries`). It is what a pull does
+ * with a page its files cannot say: the site keeps the app's version, the files theirs.
+ *
+ * ⛔ Until 2026-12-28 nothing kept them. A push states the folder whole, so it took the record out of
+ * its other sub-folders, and a record in two of them was written twice into `folder.yml`, which stops a
+ * build and a push (measured on a local backend).
+ *
+ * @param {object} doc - a stored `@uniweb/folder` document
+ * @param {Record<string,string>} [banked] - the placements the last sync banked
+ * @returns {Array<{ at: string, index: number, entry: object }>} `at` - the path of the sub-folder it is
+ *   in, `''` at the top; `index` - its place there; `entry` - the entry as stored
+ */
+export function collectHeldEntries(doc, banked = {}) {
+  const held = []
+  const inFiles = entryInFiles(doc, banked)
+  const walk = (items, at) => {
+    ;(items || []).forEach((item, index) => {
+      if (!item || typeof item !== 'object') return
+      if (item.kind === 'branch') return walk(item.$children, at ? `${at}/${item.name}` : item.name)
+      const record = recordOf(item)
+      if (record && inFiles.get(record) !== item) held.push({ at, index, entry: item })
+    })
+  }
+  walk(doc?.contents, '')
+  return held
+}
+
+// Put back the entries the files cannot say (`collectHeldEntries`), each where it was. One goes with its
+// sub-folder, or with its record, where the files took that out, and is not put back beside the entry of
+// a record the files now place there themselves.
+function putBackHeldEntries(contents, held) {
+  const siblingsAt = new Map([['', contents]])
+  const placedAt = new Map()
+  const place = (record, at) => placedAt.set(record, (placedAt.get(record) ?? new Set()).add(at))
+  const walk = (items, at) => {
+    for (const item of items) {
+      if (item.kind === 'branch') {
+        const path = at ? `${at}/${item.name}` : item.name
+        siblingsAt.set(path, item.$children)
+        walk(item.$children, path)
+      } else if (recordOf(item)) place(recordOf(item), at)
+    }
+  }
+  walk(contents, '')
+  for (const { at, index, entry } of held) {
+    const siblings = siblingsAt.get(at)
+    const record = recordOf(entry)
+    if (!siblings || !placedAt.has(record) || placedAt.get(record).has(at)) continue
+    siblings.splice(Math.min(index, siblings.length), 0, structuredClone(entry))
+    place(record, at)
+  }
 }
 
 /**
@@ -291,7 +370,7 @@ export function stampFolderItemUuids(doc, pathToUuid = {}) {
  * Build the `@uniweb/folder` entity descriptor, or null when the folder is empty.
  *
  * Carries no `$uuid`: the backend owns the site's folder (resolved from the
- * site-content uuid), so the framework never mints, holds, or sends a folder uuid.
+ * site-content uuid), so the framework never mints or sends a folder uuid.
  *
  * @param {object} params
  * @param {object[]} params.recordEntities - the record entities (full set, BEFORE
@@ -306,11 +385,13 @@ export function stampFolderItemUuids(doc, pathToUuid = {}) {
  * @param {Record<string,string>} [params.itemUuids] - path → `$uuid`, harvested
  *        from the folder document a previous push returned. Absent on a first
  *        push, where every item is genuinely new.
+ * @param {Array} [params.heldEntries] - the app's other places for a record, which the files
+ *        cannot say (`collectHeldEntries`), as the last pull or push brought them
  * @param {string} [params.sourceLocale='en'] - the locale a branch `label` is
  *        keyed under on the wire
  * @returns {{ id, uuid, model, file, document, warnings }|null}
  */
-export function buildFolderEntity({ recordEntities, links = [], files = [], folderNodes = [], declared, itemUuids = null, sourceLocale = 'en' }) {
+export function buildFolderEntity({ recordEntities, links = [], files = [], folderNodes = [], declared, itemUuids = null, heldEntries = [], sourceLocale = 'en' }) {
   // ⛔ `missing` AND `empty` ARE DIFFERENT, AND THE ASYMMETRY IS DELIBERATE.
   //
   //   no records directory  → null. INERT: nothing is sent, and the backend's
@@ -333,6 +414,7 @@ export function buildFolderEntity({ recordEntities, links = [], files = [], fold
 
   const missing = []
   const contents = contentsFromNodes(folderNodes, byEntityId, missing, sourceLocale, byLinkId, byFileId)
+  if (heldEntries?.length) putBackHeldEntries(contents, heldEntries)
   // ⚠️ `id` IS THE RECORD'S PATH IN THE RECORDS DIRECTORY, NOT A FOLDER PATH — say
   // so, because the two read identically and a reader who takes it for a placement
   // concludes the emitter is dropping a branch it never had. *(Measured 2026-08-31:

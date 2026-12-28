@@ -64,6 +64,7 @@ export {
 export { editYamlText, setYamlKey, setYamlKeyFirst, replaceInYamlList } from './yaml-edit.js'
 export { buildFolderEntity,
   collectFolderItemUuids,
+  collectHeldEntries,
   collectFolderRecordTypes,
   stampFolderItemUuids
 } from './folder.js'
