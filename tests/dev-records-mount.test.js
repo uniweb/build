@@ -159,10 +159,10 @@ describe('mountDevRecords', () => {
 })
 
 describe('mountDevSearch', () => {
-  async function get(url) {
+  async function get(url, entries = [{ id: '/a', route: '/a', title: 'What? A page' }]) {
     const stack = []
     const asked = []
-    mountDevSearch({ middlewares: { use: (fn) => stack.push(fn) } }, { readIndex: async (lang) => (asked.push(lang), { entries: [{ id: '/a', route: '/a', title: 'What? A page' }] }) })
+    mountDevSearch({ middlewares: { use: (fn) => stack.push(fn) } }, { readIndex: async (lang) => (asked.push(lang), { entries }) })
     const res = { statusCode: 0, setHeader() {}, end(b) { this.body = b } }
     let passed = null
     await stack[0]({ url, method: 'GET', headers: {} }, res, (err) => { passed = err ?? true })
@@ -173,6 +173,16 @@ describe('mountDevSearch', () => {
     const res = await get(`${DEV_SEARCH_ADDRESS}?q=what?&lang=fr&limit=5`)
     expect([res.status, res.json.total, res.asked]).toEqual([200, 1, ['fr']])
     expect((await get(`/docs${DEV_SEARCH_ADDRESS}?q=nothing-like-it`)).json).toEqual({ results: [], total: 0 })
+  })
+
+  it('⭐ gives the results a part at a time, and says where the next part begins', async () => {
+    const entries = Array.from({ length: 25 }, (_, i) => ({ id: `/p${i}`, route: `/p${i}`, title: 'A page' }))
+    const part = async (rest) => (await get(`${DEV_SEARCH_ADDRESS}?q=page&limit=10${rest}`, entries)).json
+    const parts = [await part(''), await part('&offset=10'), await part('&offset=20')]
+    expect(parts.map(({ results, total, next }) => [results.length, total, next])).toEqual([[10, 25, 10], [10, 25, 20], [5, 25, undefined]])
+    expect(new Set(parts.flatMap(({ results }) => results.map(({ id }) => id))).size).toBe(25)
+    expect(await part('&offset=30')).toEqual({ results: [], total: 25 })
+    expect(await part('&offset=x')).toEqual(parts[0])
   })
 
   it('⛔ passes every other address on, one no URL can hold included', async () => {

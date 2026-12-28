@@ -7,9 +7,10 @@ export const DEV_SEARCH_ADDRESS = '/_search'
  * `uniweb dev`'s search service — offered when the dev server is a site's host (a `$devBackend`
  * with a `records` address, `./records-mount.js`). A host that publishes a services block answers
  * for every service, and one it doesn't name is off, so the dev server names search too and answers
- * it from the same index a static build makes: `GET /_search?q=&lang=&limit=` → `{ results, total }`,
- * each result shaped by `@uniweb/projections`' `searchResult`, as the local index provider shapes
- * its own. A site whose search is off, or that names its own address, gets neither.
+ * it from the same index a static build makes: `GET /_search?q=&lang=&limit=&offset=` →
+ * `{ results, total, next }`, each result shaped by `@uniweb/projections`' `searchResult`, as the local
+ * index provider shapes its own, and `next` the `offset` of the results after these, while there are
+ * more. A site whose search is off, or that names its own address, gets neither.
  *
  * ⛔ Registered SYNCHRONOUSLY, like `mountDevApi`.
  *
@@ -30,6 +31,7 @@ export function mountDevSearch(server, { readIndex }) {
     const q = asked.get('q') || ''
     const lang = asked.get('lang') || null
     const limit = Math.max(1, Math.min(100, Number(asked.get('limit')) || 10))
+    const offset = Math.max(0, Math.trunc(Number(asked.get('offset'))) || 0)
 
     let answer = { results: [], total: 0 }
     try {
@@ -39,7 +41,12 @@ export function mountDevSearch(server, { readIndex }) {
         const engine = await import('@uniweb/projections/search/engine')
         const ranked = engine.rankSearchEntries(engine.buildSearchStructure(entries), q, entries)
         const hits = ranked.hits.map((h) => entries[h.doc])
-        answer = { results: hits.slice(0, limit).map((item) => engine.searchResult(item, { terms: ranked.terms })), total: hits.length }
+        const end = offset + limit
+        answer = {
+          results: hits.slice(offset, end).map((item) => engine.searchResult(item, { terms: ranked.terms })),
+          total: hits.length,
+          ...(end < hits.length && { next: end }),
+        }
       }
     } catch (err) {
       res.statusCode = 500
