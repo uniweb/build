@@ -205,6 +205,8 @@ describe('a line nobody wrote: the first words of an entity’s text', () => {
     expect(lineOf(inBrief, { summary: '  ', description: 'The **Ebro Delta** is a wetland.' })).toBe('The Ebro Delta is a wetland.')
     const ownSection = { sections: { brief: { brief: true, fields: { name: 'string', summary: 'text' } }, visit: { fields: { text: 'richtext' } } } }
     expect(lineOf(ownSection, { brief: { summary: 'Rice and birds' }, visit: { text: doc(paragraph('By train.')) } })).toBe('Rice and birds')
+    // One written as rich text gives its first words, as the docs' course has it.
+    expect(lineOf({ fields: { name: 'string', summary: 'richtext' } }, { summary: doc(paragraph('Rice and birds.')) })).toBe('Rice and birds.')
     // A type that names its own line keeps to it.
     expect(lineOf({ preview: { description: 'motto' }, fields: { motto: 'string', summary: 'string', about: 'markdown' } }, { summary: 'Rice and birds', about: 'By train.' })).toBe('By train.')
   })
