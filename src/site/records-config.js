@@ -162,7 +162,9 @@ export async function readRecordsConfig(siteRoot, { dir } = {}) {
  * `@uniweb/core`'s `withinScope` matches nothing that is not a string, so a record
  * with two paths would fall outside every `scope:`, silently. The records service
  * evaluates `scope` natively, so widening it is a cross-lane change to agree first,
- * not to infer. Until then the file lane is the floor: one folder.
+ * not to infer. Until then the file lane is the floor: one folder. The app does let an
+ * owner show a record in a second one: the files keep the place they have, and a push
+ * puts the other back as it was (`uwx/folder.js::collectHeldEntries`).
  *
  * @param {Array} entries - the parsed `folder.yml` list
  * @param {Array} pool - records from `readEntityPool`
