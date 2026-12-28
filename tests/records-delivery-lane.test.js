@@ -173,6 +173,14 @@ describe('a bare query key', () => {
     expect(out.publication).toEqual([])
     expect(warn.mock.calls.map((c) => String(c[0])).some((m) => m.includes('matches no records'))).toBe(true)
   })
+
+  // A site whose records are made elsewhere has as many of these as it has queries.
+  it('says it once for several', async () => {
+    w('records/publication/a.md', entity('A'))
+    await processQueries(ROOT, { people: { schema: '@/person' }, groups: { schema: '@/group' } }, undefined, '/')
+    const said = warn.mock.calls.map((c) => String(c[0])).filter((m) => /match(es)? no records/.test(m))
+    expect(said).toEqual(['[query-processor] 2 queries match no records — people (records/person/), groups (records/group/).'])
+  })
 })
 
 // ⛔ A RECORD'S CO-LOCATED ASSETS BELONG TO THE RECORD, not to a query.

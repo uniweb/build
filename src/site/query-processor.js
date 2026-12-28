@@ -1350,6 +1350,8 @@ export async function processQueries(siteDir, queriesConfigIn, recordsDir, baseP
   const references = referenceHydrator({ poolBySchema, dataSchemas, siteDir, recordsRoot, basePath, includeDrafts, drafts, unsendable })
 
   const results = {}
+  // The queries no record file answers, said together after the loop.
+  const unfiled = []
 
   for (const [name, config] of Object.entries(queriesConfig)) {
     // ⭐ AN EXTERNAL QUERY COMPILES NOTHING — its records are its address's, fetched
@@ -1376,16 +1378,23 @@ export async function processQueries(siteDir, queriesConfigIn, recordsDir, baseP
       console.log(`[query-processor] ${backendQueryNote(name, parsed.schema)}`)
     } else if (parsed.poolEntities.length === 0) {
       const dirs = folderRef ? poolDirsForSchema(folderRef) : null
-      console.warn(
-        `[query-processor] Query "${name}" matches no records — ` +
-          (dirs
-            ? `${pool.dir}/${dirs.join('/')}/ holds none for ${parsed.schema}.`
-            : `it declares no schema whose records live in ${pool.dir}/.`)
-      )
+      unfiled.push({ name, where: dirs ? `${pool.dir}/${dirs.join('/')}/` : null, schema: parsed.schema })
     }
     const items = await collectItems(siteDir, parsed, recordsRoot, basePath, locale)
     results[name] = items
-    console.log(`[query-processor] Processed ${name}: ${items.length} items`)
+    if (unfiled.at(-1)?.name !== name) console.log(`[query-processor] Processed ${name}: ${items.length} items`)
+  }
+  if (unfiled.length === 1) {
+    const [{ name, where, schema }] = unfiled
+    console.warn(
+      `[query-processor] Query "${name}" matches no records — ` +
+        (where ? `${where} holds none for ${schema}.` : `it declares no schema whose records live in ${pool.dir}/.`)
+    )
+  } else if (unfiled.length) {
+    console.warn(
+      `[query-processor] ${unfiled.length} queries match no records — ` +
+        `${unfiled.map(({ name, where }) => (where ? `${name} (${where})` : `${name} (no schema of records in ${pool.dir}/)`)).join(', ')}.`
+    )
   }
   if (unsendable) await warnUnsendable(unsendable, siteDir)
 
@@ -1698,9 +1707,12 @@ export async function writeQueryFiles(siteDir, byQuery, queriesConfig = null) {
 
     const cascadePath = join(dataDir, `${name}.json`)
     await writeFile(cascadePath, JSON.stringify(list, null, 2))
-    console.log(
-      `[query-processor] Generated ${cascadePath} (${items.length} items) + ${written.size} per-record files`
-    )
+    // An empty one is written, for a page that reads it, and was already said to be empty.
+    if (items.length) {
+      console.log(
+        `[query-processor] Generated ${cascadePath} (${items.length} items) + ${written.size} per-record files`
+      )
+    }
     if (pruned.length > 0) {
       // A deletion is always worth naming. These files were public a moment
       // ago, so "which ones went" is the question an author will have.

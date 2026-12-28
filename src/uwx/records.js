@@ -1438,6 +1438,8 @@ export async function buildRecordEntities(siteRoot, opts = {}) {
     for (const type of Object.keys(isPlainMap(blueprint?.publicQueries) ? blueprint.publicQueries : {})) backendTypes.set(qualifyRef(type, scope), 'public')
     return backendTypes
   }
+  // The queries no record file answers, said together after the loop.
+  const unfiled = []
   for (const { name, decl } of queries) {
     const schema = decl.schema || decl.model
     const hasRecords = poolBySchema.has(schema)
@@ -1470,11 +1472,19 @@ export async function buildRecordEntities(siteRoot, opts = {}) {
       }
       // "Nothing pushed" and "nothing there" look identical, so say which.
       const dirs = poolDirsForSchema(schema)
-      warnings.push(
-        `query "${name}": ${dirs ? `${pool.dir}/${dirs.join('/')}/` : pool.dir + '/'} holds no records of ${schema} — ` +
-          'nothing to push for it.'
-      )
+      unfiled.push({ name, schema, where: dirs ? `${pool.dir}/${dirs.join('/')}/` : `${pool.dir}/` })
     }
+  }
+  if (unfiled.length === 1) {
+    const [{ name, schema, where }] = unfiled
+    warnings.push(`query "${name}": ${where} holds no records of ${schema} — nothing to push for it.`)
+  } else if (unfiled.length) {
+    // A site whose records are all made elsewhere, in the app or by an institution's people, has as many as it has
+    // queries. ⛔ Until 2026-12-27 each publish said a line for each of them.
+    warnings.push(
+      `${unfiled.length} queries have no record files here, so there is nothing to push for them: ` +
+        `${unfiled.map(({ name, schema }) => `${name} (${schema})`).join(', ')}.`
+    )
   }
 
   const nodes = placeProducedRecords(folder.nodes, producedBy)
