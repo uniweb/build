@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { markdownToProseMirror } from '@uniweb/content-reader'
+import { recordDescription } from '@uniweb/core/route-match'
 import { schemas as standard } from '@uniweb/schemas'
 import { schemas as academic } from '@uniweb/schemas/academic'
 import { validateAndNormalizeSchema } from '@uniweb/schemas/format'
@@ -80,7 +81,7 @@ describe('the previews of a foundation’s types', () => {
   })
 
   it('CONTROL — a foundation whose types declare none, and have no longer text, carries nothing for it', async () => {
-    const { source, entry } = await entryOf({ slots: '@std/session', degrees: '@std/qualification', room: '@/room', inline: { a: 'string' } }, { room: 'name: room\nfields:\n  name: string\n  description: text\n' })
+    const { source, entry } = await entryOf({ slots: '@std/session', degrees: '@std/qualification', room: '@/room', inline: { a: 'string' } }, { room: 'name: room\nfields:\n  name: string\n  description: text\n  summary: string\n' })
     expect(entry).not.toHaveProperty('previews')
     expect(source).not.toContain('_preview')
     expect(source).toContain('export default { meta, capabilities, layoutMeta }')
@@ -194,6 +195,28 @@ describe('a line nobody wrote: the first words of an entity’s text', () => {
     // CONTROL — none for a type with no longer text, nor for one no page is about
     expect(lineOf({ fields: { name: 'string', description: 'string' } }, {})).toBeUndefined()
     expect(lineOf({ ...flat, linkable: false }, { description: delta })).toBeUndefined()
+  })
+
+  // ⛔ Until 2026-12-28 a `summary` was passed over: a town's page took the start of the text that goes on
+  // from the line its author had written.
+  it('⭐ the summary someone wrote, before a text that goes on from it, and after a line written for search', () => {
+    const inBrief = { fields: { name: 'string', summary: 'string', description: 'markdown' } }
+    expect(lineOf(inBrief, { summary: 'Rice and birds', description: 'The **Ebro Delta** is a wetland.' })).toBe('Rice and birds')
+    expect(lineOf(inBrief, { summary: '  ', description: 'The **Ebro Delta** is a wetland.' })).toBe('The Ebro Delta is a wetland.')
+    const ownSection = { sections: { brief: { brief: true, fields: { name: 'string', summary: 'text' } }, visit: { fields: { text: 'richtext' } } } }
+    expect(lineOf(ownSection, { brief: { summary: 'Rice and birds' }, visit: { text: doc(paragraph('By train.')) } })).toBe('Rice and birds')
+    // A type that names its own line keeps to it.
+    expect(lineOf({ preview: { description: 'motto' }, fields: { motto: 'string', summary: 'string', about: 'markdown' } }, { summary: 'Rice and birds', about: 'By train.' })).toBe('By train.')
+  })
+
+  // The names are in two places: a page whose type has no function goes by core's rule.
+  it('⭐ takes the usual names as core does, so a type reads the same with a function and without', () => {
+    const names = ['description', 'summary', 'excerpt']
+    const withText = { fields: { name: 'string', ...Object.fromEntries(names.map((name) => [name, 'string'])), about: 'markdown' } }
+    for (let held = 0; held < 8; held++) {
+      const card = Object.fromEntries(names.filter((_, i) => held & (1 << i)).map((name) => [name, `Its ${name}`]))
+      expect(lineOf(withText, card)).toBe(recordDescription(card))
+    }
   })
 
   it('⭐ each shared type’s, in the order it is looked for', async () => {

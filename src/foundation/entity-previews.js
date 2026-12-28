@@ -124,9 +124,9 @@ export function previewOf(brief, parts, opening) {
 
 /**
  * What describes an entity of a normalized schema, in order: the fields its `preview` names, else the usual
- * ones it has (`description`, `excerpt`), one written as a line before a longer text; then its body, the
- * field a record's Markdown body fills (`contentBodyField`). A line is its field's name, and a longer text
- * its path, from the brief or from the entity.
+ * ones it has (`description`, `summary`, `excerpt`, as core's `recordDescription` takes them), one written as
+ * a line before a longer text; then its body, the field a record's Markdown body fills (`contentBodyField`).
+ * A line is its field's name, and a longer text its path, from the brief or from the entity.
  *
  * ⭐ `excerpt` comes last where the body is in a section of its own, whether or not the type has that field.
  * A static build puts the start of a Markdown body on the card under that name, and in the browser of a site
@@ -135,7 +135,7 @@ export function previewOf(brief, parts, opening) {
 function describedBy(schema) {
   const fields = briefSection(schema)?.fields ?? {}
   const long = (name) => isContentBodyField(fields[name])
-  const usual = ['description', 'excerpt'].filter((name) => fields[name])
+  const usual = ['description', 'summary', 'excerpt'].filter((name) => fields[name])
   const named = schema.preview?.description ?? [...usual.filter((name) => !long(name)), ...usual.filter(long)]
   const body = contentBodyField(schema)
   const texts = named.map((name) => (long(name) ? [name] : name))

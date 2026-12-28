@@ -40,7 +40,9 @@ const FILES = {
   'src/sections/Gala/meta.js': "export default { title: 'Gala', data: { galas: {} } }\n",
   // Nobody wrote a line for these: an article, a person with a role, a service, whose text is in a file of
   // its own and never on its card, and a type of the foundation's that says nothing.
-  'src/schemas/town.yml': 'name: town\nfields:\n  name: string\n  description: markdown\n',
+  'src/schemas/town.yml': 'name: town\nfields:\n  name: string\n  summary: string\n  description: markdown\n',
+  // Someone wrote one for this type's, and it has no longer text, so it has no function: core's rule reads it.
+  'src/schemas/trail.yml': 'name: trail\nfields:\n  name: string\n  summary: string\n',
   'src/sections/Story/index.jsx': section('Story'),
   'src/sections/Story/meta.js': "export default { title: 'Story', data: { story: { schema: '@std/article', single: true, whole: true } } }\n",
   'src/sections/Contact/index.jsx': section('Contact'),
@@ -49,10 +51,12 @@ const FILES = {
   'src/sections/Job/meta.js': "export default { title: 'Job', data: { job: { schema: '@std/service', single: true, whole: true } } }\n",
   'src/sections/Town/index.jsx': section('Town'),
   'src/sections/Town/meta.js': "export default { title: 'Town', data: { town: { schema: '@/town', single: true } } }\n",
+  'src/sections/Trail/index.jsx': section('Trail'),
+  'src/sections/Trail/meta.js': "export default { title: 'Trail', data: { trail: { schema: '@/trail', single: true } } }\n",
 
   'site/package.json': '{ "name": "site", "type": "module", "dependencies": { "hub": "file:../src" } }',
   'site/index.html': '<!doctype html><html lang="en"><head><title>Hub</title></head><body><div id="root"></div></body></html>',
-  'site/site.yml': 'name: Hub\nfoundation: hub\nlanguages: [en, fr]\nseo: { origin: https://hub.test, image: /img/hub.png }\nqueries:\n  people: { schema: "@/member" }\n  galas: { schema: "@/gala" }\n  stories: { schema: "@std/article" }\n  contacts: { schema: "@std/person" }\n  jobs: { schema: "@std/service" }\n  towns: { schema: "@/town" }\n',
+  'site/site.yml': 'name: Hub\nfoundation: hub\nlanguages: [en, fr]\nseo: { origin: https://hub.test, image: /img/hub.png }\nqueries:\n  people: { schema: "@/member" }\n  galas: { schema: "@/gala" }\n  stories: { schema: "@std/article" }\n  contacts: { schema: "@std/person" }\n  jobs: { schema: "@std/service" }\n  towns: { schema: "@/town" }\n  trails: { schema: "@/trail" }\n',
   'site/pages/home/1-plain.md': '---\ntype: Plain\n---\n\n# Hub\n',
   // Its sections have the records under a key of the page's own.
   'site/pages/people/page.yml': 'title: People\nfetch: { query: people, as: staff }\n',
@@ -61,7 +65,7 @@ const FILES = {
   'site/pages/galas/page.yml': 'title: Galas\nquery: galas\n',
   'site/pages/galas/1-plain.md': '---\ntype: Plain\n---\n\n# Galas\n',
   'site/pages/galas/[slug]/1-gala.md': '---\ntype: Gala\n---\n',
-  ...Object.fromEntries(['stories/Story', 'contacts/Contact', 'jobs/Job', 'towns/Town'].flatMap((each) => {
+  ...Object.fromEntries(['stories/Story', 'contacts/Contact', 'jobs/Job', 'towns/Town', 'trails/Trail'].flatMap((each) => {
     const [name, type] = each.split('/')
     return [[`site/pages/${name}/page.yml`, `title: ${name}\nquery: ${name}\n`], [`site/pages/${name}/1-plain.md`, '---\ntype: Plain\n---\n\n# All\n'], [`site/pages/${name}/[slug]/1-one.md`, `---\ntype: ${type}\n---\n`]]
   })),
@@ -74,7 +78,12 @@ const FILES = {
   'site/records/std/person/ada.md': `---\nname: Ada Byron\nrole: Head of Engines\n---\n\n${'## At the lab\n\nAda designs the **calculating engines** of the [north lab](https://lab.test).\n\n- Engines\n- Numbers\n'}`,
   'site/records/std/service/roofs.md': '---\nbrief:\n  name: Roofs\n---\n\n## What we do\n\nWe repair **slate** and tile.\n',
   'site/records/town/ebro.yml': 'name: Ebro Delta\ndescription: |\n  ## Getting there\n\n  The **Ebro Delta** is one of the largest wetlands.\n\n  - By train\n',
-  'site/locales/records/fr.json': JSON.stringify({ [computeHash('Spring gala')]: 'Gala du printemps', [computeHash('An evening of song')]: 'Une soirée de chansons' }),
+  'site/records/town/vic.yml': 'name: Vic\nsummary: A market town under the hills\ndescription: |\n  The market has met **every Saturday** since 1400.\n',
+  'site/records/trail/ridge.yml': 'name: Ridge Trail\nsummary: Four hours along the ridge\n',
+  'site/locales/records/fr.json': JSON.stringify(Object.fromEntries(Object.entries({
+    'Spring gala': 'Gala du printemps', 'An evening of song': 'Une soirée de chansons',
+    'A market town under the hills': 'Un bourg au pied des collines', 'Four hours along the ridge': 'Quatre heures sur la crête',
+  }).map(([en, fr]) => [computeHash(en), fr]))),
 }
 
 /** What stands for each, in each language: its title and its line, then what a link to it shows beside them. */
@@ -85,11 +94,11 @@ const UNWRITTEN = {
   '/towns/ebro': ['Ebro Delta', 'The Ebro Delta is one of the largest wetlands.'],
 }
 const SHOWN = {
-  en: { ...UNWRITTEN, '/people/alice': ['Alice Tremblay', 'Rivers first'], '/people/sukarno': ['Sukarno', 'Statesman'], '/galas/spring': ['Spring gala 2026-05-01', 'An evening of song'] },
-  fr: { ...UNWRITTEN, '/people/alice': ['Alice Tremblay', 'Rivers first'], '/people/sukarno': ['Sukarno', 'Statesman'], '/galas/spring': ['Gala du printemps 2026-05-01', 'Une soirée de chansons'] },
+  en: { ...UNWRITTEN, '/people/alice': ['Alice Tremblay', 'Rivers first'], '/people/sukarno': ['Sukarno', 'Statesman'], '/galas/spring': ['Spring gala 2026-05-01', 'An evening of song'], '/towns/vic': ['Vic', 'A market town under the hills'], '/trails/ridge': ['Ridge Trail', 'Four hours along the ridge'] },
+  fr: { ...UNWRITTEN, '/people/alice': ['Alice Tremblay', 'Rivers first'], '/people/sukarno': ['Sukarno', 'Statesman'], '/galas/spring': ['Gala du printemps 2026-05-01', 'Une soirée de chansons'], '/towns/vic': ['Vic', 'Un bourg au pied des collines'], '/trails/ridge': ['Ridge Trail', 'Quatre heures sur la crête'] },
 }
 const PICTURES = {
-  ...Object.fromEntries(Object.keys(UNWRITTEN).map((route) => [route, ['https://hub.test/img/hub.png', 'summary_large_image']])),
+  ...Object.fromEntries([...Object.keys(UNWRITTEN), '/towns/vic', '/trails/ridge'].map((route) => [route, ['https://hub.test/img/hub.png', 'summary_large_image']])),
   '/people/alice': ['https://hub.test/img/alice.jpg', 'summary'],
   '/people/sukarno': ['https://hub.test/img/hub.png', 'summary_large_image'], // no portrait: the site's own
   '/galas/spring': ['https://hub.test/img/spring.jpg', 'summary_large_image'],
@@ -98,7 +107,7 @@ const PICTURES = {
 /** What a search index and an `llms.txt` say of each record, by its address. */
 const inIndex = (index) => Object.fromEntries(index.entries.filter((e) => e.type === 'record').map((e) => [e.route, [e.title, e.excerpt]]))
 const inAgentIndex = (text) =>
-  Object.fromEntries([...text.matchAll(/\[([^\]]*)\]\([^)]*?(\/(?:people|galas|stories|contacts|jobs|towns)\/[^)]*)\.md\)(?:: (.*))?/g)].map(([, title, route, line]) => [route, [title, line]]))
+  Object.fromEntries([...text.matchAll(/\[([^\]]*)\]\([^)]*?(\/(?:people|galas|stories|contacts|jobs|towns|trails)\/[^)]*)\.md\)(?:: (.*))?/g)].map(([, title, route, line]) => [route, [title, line]]))
 const tag = (html, name) => html.match(new RegExp(`<meta (?:name|property)="${name}" content="([^"]*)">`))?.[1]
 
 describe('an entity is shown one way, wherever nothing draws it', { timeout: 60000 }, () => {
@@ -192,7 +201,8 @@ describe('an entity is shown one way, wherever nothing draws it', { timeout: 600
     '@std/article': [{ $uuid: '4', $name: 'mill', brief: { title: 'The mill' }, body: { content: doc(['heading', 'How it began'], ['paragraph', 'The mill has run on river water since 1870.']) } }],
     '@std/person': [{ $uuid: '5', $name: 'ada', brief: { name: 'Ada Byron', role: 'Head of Engines', bio: '## At the lab\n\nAda designs the **calculating engines** of the [north lab](https://lab.test).\n\n- Engines' } }],
     '@std/service': [{ $uuid: '7', $name: 'roofs', brief: { name: 'Roofs' }, body: { description: doc(['heading', 'What we do'], ['paragraph', 'We repair slate and tile.']) } }],
-    '@acme/town': [{ $uuid: '6', $name: 'ebro', brief: { name: 'Ebro Delta', description: '## Getting there\n\nThe **Ebro Delta** is one of the largest wetlands.\n\n- By train' } }] }
+    '@acme/town': [{ $uuid: '6', $name: 'ebro', brief: { name: 'Ebro Delta', description: '## Getting there\n\nThe **Ebro Delta** is one of the largest wetlands.\n\n- By train' } }, { $uuid: '8', $name: 'vic', brief: { name: 'Vic', summary: 'A market town under the hills', description: 'The market has met **every Saturday** since 1400.' } }],
+    '@acme/trail': [{ $uuid: '9', $name: 'ridge', brief: { name: 'Ridge Trail', summary: 'Four hours along the ridge' } }] }
     const fetch = async (url, { body }) => {
       const data = {}
       for (const [key, asked] of Object.entries(JSON.parse(body))) {
