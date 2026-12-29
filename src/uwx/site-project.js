@@ -221,6 +221,17 @@ const SETTINGS_TO_SITE_YML = {
 }
 
 
+// ⭐ THE SITE-WIDE VALUES ITS OWNER SETS AND CLEARS IN THE APP, by the item that holds them, in the wire's
+// names. The app leaves a cleared value out of its item, so one a site's document lacks leaves `site.yml`,
+// as a page's leaves its `page.yml` (`PAGE_YML_MANAGED_KEYS`), and a map among them is written whole
+// (`SITE_CONFIG_WHOLE`, `project-writer.js`). `touch_icon` only where the deployment takes it, since a push
+// sends it nowhere else. The other keys are how the project is built and served (`base`, `build`,
+// `fetcher`, `layout`, `agents`): one the document lacks stays as the file has it.
+// ⛔ Until 2026-12-28 every absent key stayed, so a description, a favicon or a site value the owner had
+// removed went back up with the next push, `uniweb sync` included.
+const OWNER_INFO = ['description', 'favicon', 'tags']
+const OWNER_SETTINGS = ['placeholders', 'seo', 'keywords', 'touch_icon']
+
 /** An authored YAML config as it stands, or null when there is none to read. */
 function readAuthoredYaml(filePath) {
   try {
@@ -233,9 +244,10 @@ function readAuthoredYaml(filePath) {
 
 /**
  * Project a site-content document's `info` (+ `extensions`) onto the site's
- * config files: `site.yml`, `theme.yml`, and `head.html`. Idempotent; only the
- * keys the document carries are written (absent keys are left as-is on disk), and
- * a `preview` that is no author's address is removed when the document has none.
+ * config files: `site.yml`, `theme.yml`, and `head.html`. Idempotent. A key the
+ * document lacks is left as it is on disk, except the ones its owner clears in the
+ * app (`OWNER_INFO`, `OWNER_SETTINGS`) and a `preview` that is no author's address,
+ * each removed when the document has none.
  *
  * @param {object} params
  * @param {object} params.document - the `@uniweb/site-content` `$`-document
@@ -244,11 +256,12 @@ function readAuthoredYaml(filePath) {
  * @param {string} [params.sourceLocale] - locale to unwrap localized fields to
  * @param {string|null} [params.scope] - the scope the push qualified the blueprint's types with, so
  *        they are written back as `@/x`; by default the pinned foundation's, as for the queries
+ * @param {string[]|null} [params.settingsFields] - the keys the deployment's `settings` takes
  * @returns {{ siteConfig: string, theme?: string, headHtml?: string, blueprint?: { file: string|null, note?: string } }}
  *          per-file write status ('updated' | 'unchanged'); `blueprint` when the document has a
  *          `services` Section (`./blueprint.js`, `writePulledBlueprint`)
  */
-export function siteInfoToConfig({ document, siteRoot, backend = null, sourceLocale = documentSourceLocale(document), collector, keepAuthoredFoundation = false, sameFile = null, scope, foundation = null }) {
+export function siteInfoToConfig({ document, siteRoot, backend = null, sourceLocale = documentSourceLocale(document), collector, keepAuthoredFoundation = false, sameFile = null, scope, foundation = null, settingsFields = null }) {
   const info = document?.info || {}
   const settingsSection = document?.settings || {}
 
@@ -317,6 +330,15 @@ export function siteInfoToConfig({ document, siteRoot, backend = null, sourceLoc
   if (Array.isArray(settingsSection.keywords)) settingsSection.keywords.forEach((kw) => collector?.add(kw, null, { plainText: true }))
   const settingsKeywords = unwrapLocalizedList(settingsSection.keywords, sourceLocale)
   if (settingsKeywords !== undefined) siteChanges.keywords = settingsKeywords
+
+  // What the owner cleared. A document with no `info` is not a whole site's, and says nothing of them.
+  if (document?.info) {
+    const takes = (key) => key !== 'touch_icon' || Boolean(settingsFields?.includes(key))
+    for (const key of [...OWNER_INFO, ...OWNER_SETTINGS.filter(takes)]) {
+      const ymlKey = SETTINGS_TO_SITE_YML[key] ?? key
+      if (siteChanges[ymlKey] === undefined) siteChanges[ymlKey] = null
+    }
+  }
 
   // extensions[] → site.yml::extensions. Each entry carries EITHER `ref` (a
   // catalog ref or a local name — an extension is a foundation and is declared
@@ -401,10 +423,9 @@ export function siteInfoToConfig({ document, siteRoot, backend = null, sourceLoc
     })
   }
 
-  // theme (whole object) → theme.yml.
-  if (settingsSection.theme && typeof settingsSection.theme === 'object') {
-    result.theme = writeThemeFile(siteRoot, settingsSection.theme)
-  }
+  // theme (whole object) → theme.yml; a whole site's document with none is a site whose owner cleared it.
+  const theme = isPlainRecord(settingsSection.theme) ? settingsSection.theme : document?.info ? {} : null
+  if (theme) result.theme = writeThemeFile(siteRoot, theme)
 
   // head_html → head.html (a raw file, not YAML).
   if (settingsSection.head_html != null) {
@@ -970,14 +991,20 @@ function nestSays(nest, list) {
 // directory that is its own clone included. The same two rules decide both sides
 // now, which is also what the layout prune below already did.
 
-// Delete the section files in `pageDir` whose stableId isn't in `keep`.
-function pruneOrphanSectionFiles(pageDir, keep, report, kept = null) {
+// ⭐ AND WHERE THE DOCUMENT LEAVES NONE, ONLY WHAT THIS COPY HAS SEEN THE BACKEND HOLD THERE: a page's last
+// section, the last page below another, the last layout section, each removed in the app. The item is in
+// `sync.json`'s `items`, so it was on the site and is there no more. ⛔ Until 2026-12-28 a level left with
+// none kept all its files, as a guard against a document that came back cut, and the next push sent them
+// again: what the owner had removed came back, `uniweb sync` included.
+
+// Delete the section files in `pageDir` whose stableId isn't in `keep` — of `only`, when it is given.
+function pruneOrphanSectionFiles(pageDir, keep, report, kept = null, only = null) {
   if (!existsSync(pageDir)) return
   for (const entry of readdirSync(pageDir)) {
     if (!isMarkdownFile(entry)) continue
     if (keep.has(basename(entry, extname(entry)))) continue
     const p = join(pageDir, entry)
-    if (kept?.has(p) || !statSync(p).isFile()) continue
+    if (kept?.has(p) || (only && !only.has(p)) || !statSync(p).isFile()) continue
     unlinkSync(p)
     report.deleted.push(p)
   }
@@ -1006,14 +1033,27 @@ function pruneOrphanPageFiles(levelDir, keep, report, routePrefix, ctx) {
   }
 }
 
-// Delete the page directories in `pagesDir` whose name isn't an incoming page dir — never one that
-// holds a page a prune must not take (`holds`, `page-files.js`), which would go with it.
-function pruneOrphanPageDirs(pagesDir, keepDirs, report, holds = () => false) {
+// The files of `pageDir` that hold a section this copy has seen the backend hold on the page at `route`.
+function seenSectionFiles(ctx, pageDir, route) {
+  const names = ctx?.seenSections?.get(route) ?? []
+  return new Set(names.map((name) => existingSectionFile(pageDir, name, name, { child: true })).filter(Boolean))
+}
+
+// The page folders directly below `route` this copy has seen the backend hold, where the files keep them.
+function seenPageDirs(ctx, route) {
+  const below = [...(ctx?.seen ?? [])].filter((r) => r.slice(0, Math.max(r.lastIndexOf('/'), 0)) === route)
+  return new Set(below.map((r) => ctx.files?.page(r)).filter((place) => place?.kind === 'folder').map((place) => place.dir))
+}
+
+// Delete the page directories in `pagesDir` whose name isn't an incoming page dir — of `only`, when it is
+// given, and never one that holds a page a prune must not take (`holds`, `page-files.js`), which would go
+// with it.
+function pruneOrphanPageDirs(pagesDir, keepDirs, report, holds = () => false, only = null) {
   if (!existsSync(pagesDir)) return
   for (const entry of readdirSync(pagesDir)) {
     if (isIgnoredFolder(entry) || keepDirs.has(entry)) continue
     const p = join(pagesDir, entry)
-    if (!statSync(p).isDirectory() || holds(p)) continue
+    if ((only && !only.has(p)) || !statSync(p).isDirectory() || holds(p)) continue
     rmSync(p, { recursive: true, force: true })
     report.deleted.push(p)
   }
@@ -1028,9 +1068,7 @@ function pruneOrphanPageDirs(pagesDir, keepDirs, report, holds = () => false) {
 // claims it (renameInPlace), so pass 2 then sees no orphan.
 //
 // Matches incoming items to files by stableId-name (clean overwrite), with the
-// `.uniweb/` uuid index as the rename anchor. Pruning is guarded so an EMPTY
-// incoming level never nukes an existing one (a malformed/partial payload can't
-// wipe it).
+// `.uniweb/` uuid index as the rename anchor.
 function projectPages(pages, pagesDir, sourceLocale, report, prune, ctx) {
   // The mode the build reads the pages directory in: `pages/folder.yml` puts the whole site in folder mode.
   const rootMode = ctx.files?.levelMode(pagesDir) ?? folderModeOf(pagesDir, 'sections')
@@ -1765,7 +1803,9 @@ function collectSectionFileBases(pageSections) {
 }
 
 // Pass 2 — prune orphan section files (per page dir) and orphan page dirs (per
-// level), AFTER every relocation in pass 1. Guarded against wiping an empty level.
+// level), AFTER every relocation in pass 1. A level left empty loses only what this copy has seen the
+// backend hold there, and a document with no page at all takes none: a site has one, so that document
+// is not the site's.
 function prunePagesTree(pages, pagesDir, sourceLocale, report, ctx = null, routePrefix = '', levelMode = 'sections') {
   // Each incoming page by the entry the files keep it as (`places`): a folder's name, an `.md` page's file.
   const incomingDirs = new Set()
@@ -1785,7 +1825,8 @@ function prunePagesTree(pages, pagesDir, sourceLocale, report, ctx = null, route
     if (ctx?.forms?.get(record) === 'sections') {
       // The files pass 1 wrote into — the author's own names among them — else the names it would give.
       const keep = ctx?.sectionFiles?.get(pageDir) || collectSectionFileBases(record.page_sections)
-      if (keep.size > 0) pruneOrphanSectionFiles(pageDir, keep, report, ctx?.kept)
+      const only = keep.size > 0 ? null : seenSectionFiles(ctx, pageDir, ctx?.itemRoutes?.get(record.$uuid) ?? route)
+      pruneOrphanSectionFiles(pageDir, keep, report, ctx?.kept, only)
     }
     // A writable mount's pages are in the mounted folder (`page-files.js`).
     if (place.mount) prunePagesTree(record.$children || [], place.mount.dir, sourceLocale, report, ctx, route, place.mount.childMode)
@@ -1798,14 +1839,16 @@ function prunePagesTree(pages, pagesDir, sourceLocale, report, ctx = null, route
     rmSync(p, { recursive: true, force: true })
     report.deleted.push(p)
   }
-  if (incomingDirs.size === 0 && incomingFiles.size === 0) return
+  const noneLeft = incomingDirs.size === 0 && incomingFiles.size === 0
+  if (noneLeft && !routePrefix) return
   if (levelMode === 'pages') pruneOrphanPageFiles(pagesDir, incomingFiles, report, routePrefix, ctx)
   // A mounted route's local folder is never an orphan, whatever the document holds: what it
   // presents is another repository's (`page-files.js`).
   if (!routePrefix) for (const segment of ctx?.files?.mounted ?? []) incomingDirs.add(segment)
   // ⛔ Nor is a folder that holds a folder-mode page, whatever the document holds: until 2026-11-04 a
   // document without that folder's own page removed it whole, its `.md` pages with it.
-  pruneOrphanPageDirs(pagesDir, incomingDirs, report, (dir) => Boolean(ctx?.files?.holds?.(dir)) || holdsKept(ctx, dir))
+  const only = noneLeft ? seenPageDirs(ctx, routePrefix) : null
+  pruneOrphanPageDirs(pagesDir, incomingDirs, report, (dir) => Boolean(ctx?.files?.holds?.(dir)) || holdsKept(ctx, dir), only)
 }
 
 /**
@@ -1925,13 +1968,14 @@ export function layoutUnitFile(layoutBaseDir, relPath) {
 // Delete orphan layout section files not in `keep` — at every depth the layout
 // folder reader reads (`<area>.md`, `<layout>/<area>.md`, `<layout>/<area>/*.md`) —
 // and remove an area or layout folder left empty. Only files the reader treats as
-// sections are touched: `_`-prefixed drafts, READMEs and `_`/`.` folders are left alone.
-function pruneOrphanLayout(layoutBaseDir, keep, report) {
+// sections are touched: `_`-prefixed drafts, READMEs and `_`/`.` folders are left alone. Of `only`, when
+// it is given.
+function pruneOrphanLayout(layoutBaseDir, keep, report, only = null) {
   if (!existsSync(layoutBaseDir)) return
   const pruneSectionFiles = (dir) => {
     for (const f of readdirSync(dir)) {
       const fp = join(dir, f)
-      if (isMarkdownFile(f) && statSync(fp).isFile() && !keep.has(fp)) {
+      if (isMarkdownFile(f) && statSync(fp).isFile() && !keep.has(fp) && (!only || only.has(fp))) {
         unlinkSync(fp)
         report.deleted.push(fp)
       }
@@ -1961,7 +2005,7 @@ function pruneOrphanLayout(layoutBaseDir, keep, report) {
 // Project layout_sections → layout/**. TWO PASSES (like projectPages): pass 1
 // writes + relocates each file (uuid-anchored, so an app-side (layout_name, area)
 // change is a move, not delete + create); pass 2 prunes orphan files + emptied
-// layout and area folders. Pruning is guarded against an empty incoming set.
+// layout and area folders. With no section left, only those this copy has seen the backend hold go.
 function projectLayout(layoutSections, layoutBaseDir, report, prune, ctx) {
   const written = []
   const placed = layoutSectionPaths(layoutSections)
@@ -1992,7 +2036,9 @@ function projectLayout(layoutSections, layoutBaseDir, report, prune, ctx) {
     report.layout.push(filePath)
     written.push(filePath)
   }
-  if (prune && written.length > 0) pruneOrphanLayout(layoutBaseDir, new Set(written), report)
+  if (!prune) return
+  const only = written.length > 0 ? null : new Set((ctx?.seenLayout ?? []).map((unit) => layoutUnitFile(layoutBaseDir, unit)))
+  pruneOrphanLayout(layoutBaseDir, new Set(written), report, only)
 }
 
 /**
@@ -2060,6 +2106,19 @@ function seenPageRoutes(items) {
   return out
 }
 
+// The names of the sections a copy's `sync.json` names for a backend, by their page's route — each
+// section unit, `pages/<route>/<name>.md`, the route as `seenPageRoutes` reads it.
+function seenPageSections(items) {
+  const out = new Map()
+  for (const key of Object.keys(items || {})) {
+    const m = key.match(/^pages\/(.+)\/([^/]+)\.md$/)
+    if (!m) continue
+    const route = m[1].split('/').map((seg) => seg.match(/^\[(.+)\]$/)?.[1] ?? seg).join('/')
+    out.set(route, [...(out.get(route) ?? []), m[2]])
+  }
+  return out
+}
+
 /**
  * Project a whole `@uniweb/site-content` document to a site's files: `info` →
  * config (siteInfoToConfig), `collections[]` declarations →
@@ -2078,8 +2137,8 @@ function seenPageRoutes(items) {
  *        own `settings`, by the rule its push wrapped it with (`documentSourceLocale`)
  * @param {boolean} [params.prune=false] - delete orphaned pages/sections/layout
  *        files that have no corresponding incoming item (git-pull-like). Off by
- *        default; `uniweb pull` opts in. Guarded against wiping a level on an
- *        empty set.
+ *        default; `uniweb pull` opts in. A level the document leaves empty loses only
+ *        what this copy has seen the backend hold (`priorItems`).
  * @param {string|null} [params.scope] - the scope the push qualified a query's
  *        `@/x` schema with, so it is written back as `@/x` — see
  *        `declarationsToQueriesYml`, whose default it overrides.
@@ -2093,9 +2152,12 @@ function seenPageRoutes(items) {
  *        as it stood before the pull merged the pulled document's in: where each page was. A pull
  *        passes it; without it the backend's state is read, which after that merge names a moved
  *        page at both its routes
+ * @param {Object<string,string>} [params.priorQueries] - and its queries' identity then (name →
+ *        `$uuid`): with `prune`, one of these the document no longer has was removed in the app, and
+ *        leaves the file that declares it
  * @returns {{ config: object, collections: object, locales: object, pages: string[], sections: string[], layout: string[], deleted: string[], renamed: object[] }}
  */
-export function siteContentDocumentToProject({ document, siteRoot, backend = null, sourceLocale = documentSourceLocale(document), prune = false, keepAuthoredFoundation = false, scope, dataModel = null, sectionType = DEFAULT_SECTION_TYPE, writableMounts = [], priorItems = null, foundation = null, pageFields = null }) {
+export function siteContentDocumentToProject({ document, siteRoot, backend = null, sourceLocale = documentSourceLocale(document), prune = false, keepAuthoredFoundation = false, scope, dataModel = null, sectionType = DEFAULT_SECTION_TYPE, writableMounts = [], priorItems = null, priorQueries = null, foundation = null, pageFields = null, settingsFields = null }) {
   // Before anything is written: a pull that would leave content out of the files stops here.
   refuseContentFilesCannotHold(document, sourceLocale)
 
@@ -2130,8 +2192,8 @@ export function siteContentDocumentToProject({ document, siteRoot, backend = nul
 
   // What the site's foundation declares, as the caller read it from the foundation's source where it
   // is local (`readSiteFoundationDeclarations`): absent, each projection reads the built schema.
-  report.config = siteInfoToConfig({ document, siteRoot, backend, sourceLocale, collector, keepAuthoredFoundation, sameFile: sameStoredFile(assetMap, { siteRoot }), scope, foundation })
-  report.queries = declarationsToQueriesYml({ document, siteRoot, scope, foundation })
+  report.config = siteInfoToConfig({ document, siteRoot, backend, sourceLocale, collector, keepAuthoredFoundation, sameFile: sameStoredFile(assetMap, { siteRoot }), scope, foundation, settingsFields })
+  report.queries = declarationsToQueriesYml({ document, siteRoot, scope, foundation, synced: prune ? priorQueries : null })
 
   // The uuid identity index (gitignored `.uniweb/`): read the prior map to anchor
   // rename detection, build a fresh one as we project, then persist it. Items not
@@ -2173,6 +2235,8 @@ export function siteContentDocumentToProject({ document, siteRoot, backend = nul
   // read as one pushed so.
   ctx.listsHide = backend ? readBackendState(siteRoot, backend).strictListsHide === true : true
   ctx.seen = seenPageRoutes(items)
+  ctx.seenSections = seenPageSections(items)
+  ctx.seenLayout = Object.keys(items || {}).filter((key) => key.startsWith('layout/')).map((key) => key.slice('layout/'.length))
   ctx.itemRoutes = itemRoutesOf(items)
   ctx.kept = new Set()
   ctx.formerly = new Set()

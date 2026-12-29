@@ -323,6 +323,68 @@ describe('siteContentDocumentToProject — reconcile (prune)', () => {
     expect(existsSync(join(dir, 'pages/home'))).toBe(true) // guard: not nuked
   })
 
+  // ⭐ THE LAST OF ANYTHING, REMOVED IN THE APP. The backend leaves a list with nothing in it out of the
+  // document, and `sync.json` names what this copy has seen there (`priorItems`). ⛔ Until 2026-12-28 a level
+  // left with none kept all its files, and the next push sent them again (measured on a local backend:
+  // `uniweb sync` brought back a page's last section, the last page below another and a site's layout).
+  describe('a level the document leaves empty', () => {
+    const uuidOf = (() => { let n = 0; return () => `U${++n}` })()
+    const withUuids = (list) => (list || []).map((r) => ({ ...r, $uuid: uuidOf(), ...(r.page_sections ? { page_sections: withUuids(r.page_sections) } : {}), ...(r.$children ? { $children: withUuids(r.$children) } : {}) }))
+    const area = (name) => ({ ...section(name, name), area: name, layout_name: 'default' })
+    const before = {
+      info,
+      pages: withUuids([page('home', [section('hero', 'Hi'), section('more', 'M')]), { ...page('docs', [section('intro', 'I')]), $children: [page('start', [section('one', '1')])] }]),
+      layout_sections: withUuids([area('header'), area('footer')]),
+    }
+    const without = (change) => { const doc = structuredClone(before); change(doc); return doc }
+    const file = (rel, body = '---\ntype: Sec\n---\n\nX\n') => { mkdirSync(join(dir, rel, '..'), { recursive: true }); writeFileSync(join(dir, rel), body) }
+    const there = (rel) => existsSync(join(dir, rel))
+    const pull = (document, opts = {}) => siteContentDocumentToProject({ document, siteRoot: dir, prune: true, priorItems: collectUnitUuids(before), ...opts })
+
+    it('a page keeps none of the sections this copy synced, and keeps what it never sent', () => {
+      file('pages/home/page.yml', 'title: home\nsections: [hero, more]\n')
+      file('pages/home/1-hero.md')
+      file('pages/home/more.md')
+      for (const rel of ['pages/home/mine.md', 'pages/home/_draft.md', 'pages/home/README.md']) file(rel)
+      const report = pull(without((d) => delete d.pages[0].page_sections))
+      expect(there('pages/home/1-hero.md')).toBe(false)
+      expect(there('pages/home/more.md')).toBe(false)
+      for (const rel of ['pages/home/mine.md', 'pages/home/_draft.md', 'pages/home/README.md']) expect(there(rel), rel).toBe(true)
+      expect(there('pages/docs/intro.md')).toBe(true)
+      expect(report.deleted.map((p) => p.slice(dir.length + 1)).sort()).toEqual([join('pages', 'home', '1-hero.md'), join('pages', 'home', 'more.md')])
+    })
+
+    it('a page keeps no page below it that this copy synced, a numbered folder included', () => {
+      file('pages/docs/page.yml', 'title: docs\n')
+      file('pages/docs/1-start/page.yml', 'title: start\n')
+      file('pages/docs/1-start/one.md')
+      file('pages/docs/mine/page.yml', 'title: mine\n')
+      pull(without((d) => delete d.pages[1].$children))
+      expect(there('pages/docs/1-start')).toBe(false)
+      expect(there('pages/docs/mine/page.yml')).toBe(true)
+      expect(there('pages/docs/intro.md')).toBe(true)
+    })
+
+    it('a site keeps no layout section this copy synced, wherever its author keeps it', () => {
+      file('layout/header.md')
+      file('layout/default/footer.md')
+      file('layout/wide/header.md')
+      pull(without((d) => delete d.layout_sections))
+      expect(there('layout/header.md')).toBe(false)
+      expect(there('layout/default')).toBe(false)
+      expect(there('layout/wide/header.md')).toBe(true)
+    })
+
+    it('CONTROL — nothing goes without `prune`, and a document with no page at all takes no page', () => {
+      siteContentDocumentToProject({ document: before, siteRoot: dir })
+      pull(without((d) => { delete d.pages[0].page_sections; delete d.layout_sections }), { prune: false })
+      for (const rel of ['pages/home/hero.md', 'pages/home/more.md', 'layout/header.md', 'layout/footer.md']) expect(there(rel), rel).toBe(true)
+      pull(without((d) => delete d.pages))
+      expect(there('pages/home/hero.md')).toBe(true)
+      expect(there('pages/docs/start/one.md')).toBe(true)
+    })
+  })
+
   // ⛔ A push reads the tree with the build's rules, so these never reach the
   // backend — and a prune judging "not in the incoming set" alone deleted every one.
   it('never deletes what a push never sends — `_`/`.` folders, `_` drafts, READMEs', () => {
@@ -619,6 +681,51 @@ describe('an app-created section (a $uuid, no stable id) survives pull → edit 
   })
 })
 
+// ⭐ WHAT AN OWNER CLEARS FOR THE WHOLE SITE. The app leaves a cleared value out of its item (measured in its
+// settings page: the description, the favicon, the tags). ⛔ Until 2026-12-28 a pull read an absent key as
+// saying nothing, so each came back to the site with the next push, `uniweb sync` included.
+describe('siteInfoToConfig — what the owner cleared in the app leaves the files', () => {
+  const YML = [
+    '# The site', 'name: S', "foundation: '@a/base'", 'description: Boats', 'favicon: /icon.svg', 'tags: [boats]',
+    'keywords: [harbour]', 'touchIcon: /touch.png', 'base: /docs/', 'build:', '  prerender: true',
+    'seo:', '  image: /share.png', '  changefreq: weekly', 'placeholders:', '  phone: 555-0100', '  currency: CAD', ''
+  ].join('\n')
+  const info = { name: 'S', foundation: '@a/base' }
+  const site = () => yaml.load(readFileSync(join(dir, 'site.yml'), 'utf8'))
+  beforeEach(() => {
+    writeFileSync(join(dir, 'site.yml'), YML)
+    writeFileSync(join(dir, 'theme.yml'), '# Colours\ncolors:\n  primary: "#123456"\n  neutral: slate\n')
+  })
+
+  it('all of it, and the project’s own configuration stays', () => {
+    siteInfoToConfig({ document: { info }, siteRoot: dir, settingsFields: ['touch_icon'] })
+    expect(site()).toEqual({ name: 'S', foundation: '@a/base', base: '/docs/', build: { prerender: true } })
+    expect(readFileSync(join(dir, 'site.yml'), 'utf8')).toMatch(/^# The site\n/)
+    expect(yaml.load(readFileSync(join(dir, 'theme.yml'), 'utf8')) ?? {}).toEqual({})
+  })
+
+  it('one entry of a map: a site value, a search setting, a colour', () => {
+    const settings = { keywords: ['harbour'], touch_icon: '/touch.png', seo: { changefreq: 'weekly' }, placeholders: { currency: 'CAD' }, theme: { colors: { neutral: 'slate' } } }
+    siteInfoToConfig({ document: { info: { ...info, description: { en: 'Boats' }, favicon: '/icon.svg', tags: ['boats'] }, settings }, siteRoot: dir, settingsFields: ['touch_icon'] })
+    const { seo, placeholders, ...rest } = yaml.load(YML)
+    expect(site()).toEqual({ ...rest, seo: { changefreq: 'weekly' }, placeholders: { currency: 'CAD' } })
+    expect(readFileSync(join(dir, 'theme.yml'), 'utf8')).toBe('# Colours\ncolors:\n  neutral: slate\n')
+  })
+
+  it('CONTROL — a touch icon the deployment takes none of was never sent, so it stays', () => {
+    siteInfoToConfig({ document: { info }, siteRoot: dir, settingsFields: ['seo'] })
+    expect(site().touchIcon).toBe('/touch.png')
+    siteInfoToConfig({ document: { info }, siteRoot: dir })
+    expect(site().touchIcon).toBe('/touch.png')
+  })
+
+  it('CONTROL — a document that is not a whole site’s says nothing of them', () => {
+    siteInfoToConfig({ document: { settings: { base: '/docs/' } }, siteRoot: dir, settingsFields: ['touch_icon'] })
+    expect(readFileSync(join(dir, 'site.yml'), 'utf8')).toBe(YML)
+    expect(readFileSync(join(dir, 'theme.yml'), 'utf8')).toMatch(/primary/)
+  })
+})
+
 describe('siteInfoToConfig — round-trip against the real producer', () => {
   it('a site.yml/theme.yml/head.html projected from the produced document matches the source config', async () => {
     // Author a source site, with no pages (the producer tolerates an absent pages/).
@@ -800,6 +907,43 @@ describe('collection declarations — round-trip against the real producer', () 
     // the incoming `articles` is added; the pre-existing `old` is left in place
     expect(out.articles).toEqual({ schema: '@/articles' })
     expect(out.old).toEqual({ schema: 'stale' })
+  })
+
+  // ⛔ Until 2026-12-28 a query removed in the app stayed in the file, and the next push sent it again —
+  // or, where it was the site's only one, was refused, with advice to pull that changed nothing.
+  describe('a query this copy had synced and the site no longer has', () => {
+    const YML = "name: S\nqueries:\n  # what the blog shows\n  articles:\n    schema: '@std/article'\n  notes:\n    schema: '@std/article'\n    limit: 3\n\n# Build options\nbuild:\n  prerender: true\n"
+    const notes = { $id: 'notes', name: 'notes', schema: '@std/article', limit: 3 }
+    const synced = { articles: 'Q1', notes: 'Q2' }
+    const at = (name, text) => { const site = join(dir, 'site'); mkdirSync(site, { recursive: true }); writeFileSync(join(site, name), text); return site }
+
+    it('leaves `site.yml`, whose other queries and comments stay', () => {
+      const site = at('site.yml', YML)
+      expect(declarationsToQueriesYml({ document: { queries: [notes] }, siteRoot: site, synced }).queries).toBe('updated')
+      const text = readFileSync(join(site, 'site.yml'), 'utf8')
+      expect(yaml.load(text).queries).toEqual({ notes: { schema: '@std/article', limit: 3 } })
+      expect(text).toContain('# Build options')
+      expect(existsSync(join(site, 'queries.yml'))).toBe(false)
+    })
+
+    it('the only one, too: a site with none sends no `queries`, and the block goes', () => {
+      const site = at('site.yml', "name: S\nqueries:\n  articles:\n    schema: '@std/article'\n")
+      declarationsToQueriesYml({ document: {}, siteRoot: site, synced: { articles: 'Q1' } })
+      expect(yaml.load(readFileSync(join(site, 'site.yml'), 'utf8'))).toEqual({ name: 'S' })
+    })
+
+    it('leaves `queries.yml`, and one renamed in the app takes its new name', () => {
+      const site = at('queries.yml', "articles:\n  schema: '@std/article'\nnotes:\n  schema: '@std/article'\n  limit: 3\n")
+      declarationsToQueriesYml({ document: { queries: [notes, { $id: 'stories', name: 'stories', schema: '@std/article' }] }, siteRoot: site, synced })
+      expect(yaml.load(readFileSync(join(site, 'queries.yml'), 'utf8'))).toEqual({ notes: { schema: '@std/article', limit: 3 }, stories: { schema: '@std/article' } })
+    })
+
+    it('CONTROL — one its developer has just written stays, and so does every one with nothing known of the last sync', () => {
+      const site = at('site.yml', YML)
+      declarationsToQueriesYml({ document: { queries: [notes] }, siteRoot: site, synced: { notes: 'Q2' } })
+      declarationsToQueriesYml({ document: { queries: [notes] }, siteRoot: site })
+      expect(readFileSync(join(site, 'site.yml'), 'utf8')).toBe(YML)
+    })
   })
 
   // ⛔ Measured 2026-09-23 on a push-then-pull round trip: `events: '@/event'` — the

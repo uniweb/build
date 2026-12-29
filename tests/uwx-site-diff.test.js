@@ -121,6 +121,36 @@ describe('diffSiteUnits — different sections of one page are not a conflict', 
   })
 })
 
+// ⛔ Until 2026-12-28 a unit removed in the app, and still in the files, was listed as "Added by you".
+describe('diffSiteUnits — what was removed upstream', () => {
+  const base = doc(page('h', 'home', [section('hero', 'H'), section('news', 'N'), section('cta', 'C')]))
+  const bases = { local: computeUnitHashes(base), remote: computeUnitHashes(asRemote(base)) }
+  const remote = asRemote(doc(page('h', 'home', [section('hero', 'H')])))
+
+  it('names one the files still hold as it was, and apart from it one changed here', () => {
+    const local = doc(page('h', 'home', [section('hero', 'H'), section('news', 'N'), section('cta', 'C-mine'), section('mine', 'M')]))
+    const d = diffSiteUnits(local, remote, bases)
+    expect(d.removedUpstream).toEqual(['pages/home/news.md'])
+    expect(d.removedUpstreamChangedHere).toEqual(['pages/home/cta.md'])
+    expect(d.addedLocally).toEqual(['pages/home/mine.md'])
+    const lines = describeSiteDiff(d)
+    expect(lines).toContain('Removed upstream, still in your files: pages/home/news.md')
+    expect(lines).toContain('Removed upstream, and changed by you: pages/home/cta.md')
+    // One side deleted it and the other changed it, so a pull stops on it.
+    expect(lines.join('\n')).not.toMatch(/should merge cleanly/)
+  })
+
+  it('a pull merges cleanly where nothing removed there was changed here', () => {
+    const lines = describeSiteDiff(diffSiteUnits(base, remote, bases))
+    expect(lines).toContain('Removed upstream, still in your files: pages/home/cta.md, pages/home/news.md')
+    expect(lines.join('\n')).toMatch(/should merge cleanly/)
+  })
+
+  it('CONTROL — with no record of the last sync, one side only is still "added"', () => {
+    expect(diffSiteUnits(base, remote).addedLocally).toEqual(['pages/home/cta.md', 'pages/home/news.md'])
+  })
+})
+
 describe('diffSiteUnits — honest degradation', () => {
   it('names the side it cannot judge instead of guessing', () => {
     const base = doc(page('h', 'home', [section('hero', 'H0')]))

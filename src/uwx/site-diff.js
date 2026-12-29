@@ -247,6 +247,7 @@ export function stampUnitUuids(doc, pathToUuid = {}, sourceLocale) {
  *   changedUpstream: string[], changedLocally: string[], changedBoth: string[],
  *   changedUnattributed: string[],
  *   addedUpstream: string[], addedLocally: string[], identical: string[],
+ *   removedUpstream: string[], removedUpstreamChangedHere: string[],
  * }} each list holding repo-relative paths, sorted.
  */
 export function diffSiteUnits(localDoc, remoteDoc, bases = {}) {
@@ -262,6 +263,7 @@ export function diffSiteUnits(localDoc, remoteDoc, bases = {}) {
     knowsLocal, knowsRemote,
     changedUpstream: [], changedLocally: [], changedBoth: [], changedUnattributed: [],
     addedUpstream: [], addedLocally: [], identical: [],
+    removedUpstream: [], removedUpstreamChangedHere: [],
   }
 
   for (const path of new Set([...local.keys(), ...remote.keys()])) {
@@ -270,7 +272,15 @@ export function diffSiteUnits(localDoc, remoteDoc, bases = {}) {
     // Present on one side only. Set membership is representation-independent, so
     // these are sound even with no bases at all — and `addedUpstream` is the
     // dangerous one: forcing does not revert it, it deletes it.
-    if (l && !r) { out.addedLocally.push(path); continue }
+    //
+    // One the backend held at the last sync and holds no more was removed there, and nobody
+    // here added it. ⛔ Until 2026-12-28 it was listed as "Added by you".
+    if (l && !r) {
+      if (!remoteBase[path]) out.addedLocally.push(path)
+      else if (localBase[path] && entityContentHash(l) !== localBase[path]) out.removedUpstreamChangedHere.push(path)
+      else out.removedUpstream.push(path)
+      continue
+    }
     if (r && !l) { out.addedUpstream.push(path); continue }
 
     // Each side against its OWN base. A missing base entry is UNKNOWN, not unchanged.
@@ -313,6 +323,8 @@ export function describeSiteDiff(diff, { limit = 8, label = (path) => path } = {
   if (diff.addedUpstream.length) lines.push(`Added upstream — forcing DELETES these: ${list(diff.addedUpstream)}`)
   if (diff.changedBoth.length) lines.push(`Changed on both sides: ${list(diff.changedBoth)}`)
   if (diff.changedUpstream.length) lines.push(`Changed upstream — forcing discards these: ${list(diff.changedUpstream)}`)
+  if (diff.removedUpstreamChangedHere?.length) lines.push(`Removed upstream, and changed by you: ${list(diff.removedUpstreamChangedHere)}`)
+  if (diff.removedUpstream?.length) lines.push(`Removed upstream, still in your files: ${list(diff.removedUpstream)}`)
   if (diff.changedLocally.length) lines.push(`Changed by you: ${list(diff.changedLocally)}`)
   if (diff.changedUnattributed.length) lines.push(`Differs, side unknown: ${list(diff.changedUnattributed)}`)
   if (diff.addedLocally.length) lines.push(`Added by you (not upstream yet): ${list(diff.addedLocally)}`)
@@ -324,7 +336,7 @@ export function describeSiteDiff(diff, { limit = 8, label = (path) => path } = {
   // reassurance that can't be backed is worse than no reassurance.
   if (
     lines.length && diff.knowsLocal && diff.knowsRemote &&
-    !diff.changedBoth.length && !diff.changedUnattributed.length
+    !diff.changedBoth.length && !diff.changedUnattributed.length && !diff.removedUpstreamChangedHere?.length
   ) {
     lines.push('No unit was changed on both sides — pulling should merge cleanly.')
   }

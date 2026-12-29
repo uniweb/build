@@ -343,7 +343,8 @@ export function writeSitePaths(siteRoot, paths) {
  * merged: a declaration is one value, and merging an incoming `fetch:` into the
  * local one kept whatever key the remote no longer has — a stale `limit` survived
  * every pull. So is `services`: it is the site's settled request, and a service
- * merged in from the old map would be an ask nobody made.
+ * merged in from the old map would be an ask nobody made. And `placeholders` and
+ * `seo`, whose entries the owner removes one at a time in the app.
  * @returns {'updated'|'unchanged'}
  */
 export function writeSiteConfig(siteRoot, config) {
@@ -351,7 +352,7 @@ export function writeSiteConfig(siteRoot, config) {
 }
 
 /** `site.yml` keys a writer replaces whole rather than merging into. */
-const SITE_CONFIG_WHOLE = Object.freeze([...DECLARATION_KEYS, 'services'])
+const SITE_CONFIG_WHOLE = Object.freeze([...DECLARATION_KEYS, 'services', 'placeholders', 'seo'])
 
 /**
  * Write a YAML object to a file (idempotent) — for machine-owned
@@ -406,9 +407,11 @@ export function writeMergedYaml(filePath, projected, managedKeys) {
  *
  * @param {string} siteRoot
  * @param {object} queries - `{ [name]: decl }`, bare
+ * @param {{ gone?: string[] }} [opts] - `gone`: the names removed in the app, each taken out of
+ *   wherever it is declared; `site.yml` keeps no `queries:` block left with none
  * @returns {'updated'|'unchanged'}
  */
-export function writeQueriesConfig(siteRoot, queries) {
+export function writeQueriesConfig(siteRoot, queries, { gone = [] } = {}) {
   const filePath = queriesYmlPath(siteRoot)
   let authored = {}
   try {
@@ -444,8 +447,15 @@ export function writeQueriesConfig(siteRoot, queries) {
     if (restates(authored?.[name], decl)) continue
     changes[name] = decl
   }
-  if (Object.keys(siteChanges).length) writeSiteConfig(siteRoot, { queries: siteChanges })
-  if (Object.keys(changes).length === 0) return Object.keys(siteChanges).length ? 'updated' : 'unchanged'
+  // Out of both files, or the one `queries.yml` was read over would take its place.
+  for (const name of gone) if (isPlainObject(authored) && name in authored) changes[name] = null
+  const goneInSite = gone.filter((name) => name in inSite)
+  if (Object.keys(siteChanges).length || goneInSite.length) {
+    const next = { ...inSite, ...siteChanges }
+    for (const name of goneInSite) delete next[name]
+    mergeYamlConfig(join(siteRoot, 'site.yml'), { queries: Object.keys(next).length ? next : null }, { replace: ['queries'] })
+  }
+  if (Object.keys(changes).length === 0) return Object.keys(siteChanges).length || goneInSite.length ? 'updated' : 'unchanged'
   // ⛔ Each query WHOLE (`replace`), as this function's header always said. Merged into
   // the local one — what the call did until 2026-09-23 — a key the backend's
   // declaration no longer has survived every pull: the defect `writeSiteConfig`
@@ -487,11 +497,16 @@ export function writeRecordsConfig(siteRoot, entries) {
 }
 
 /**
- * Merge `theme` into `theme.yml` (shallow, one level deep per top-level key).
+ * Write `theme.yml` as `theme`, whole, its comments and layout kept: a push sends the file verbatim, so
+ * what the site's theme lacks was cleared in the app. No file is made for a theme with nothing in it.
+ * ⛔ Until 2026-12-28 it was merged, one level deep, so a colour or a context the owner had put back to
+ * its default went up again with the next push.
  * @returns {'updated'|'unchanged'}
  */
 export function writeThemeFile(siteRoot, theme) {
-  return mergeYamlConfig(join(siteRoot, 'theme.yml'), theme)
+  const filePath = join(siteRoot, 'theme.yml')
+  const prior = loadYamlFile(filePath)
+  return prior.read || Object.keys(theme).length ? writeYamlIfChanged(filePath, theme, prior) : 'unchanged'
 }
 
 /**

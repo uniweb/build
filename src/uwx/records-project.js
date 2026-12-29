@@ -477,12 +477,15 @@ function declToFileShape(wire, scope = null, own = null, keyTypes = null, author
  * shallow-merge writer. The record FILES are written elsewhere
  * (recordsToProject); this is only the declaration config.
  *
- * Idempotent and non-destructive: with no declarations it writes nothing (so a
- * pull that doesn't carry collections never clobbers a hand-authored file).
+ * Idempotent, and a query the document doesn't carry stays as its author wrote it, unless
+ * this copy had synced it (`synced`).
  *
  * @param {object} params
  * @param {object} params.document - a site-content `$`-document (`{ queries }`)
  * @param {string} params.siteRoot
+ * @param {Object<string,string>|null} [params.synced] - the queries the site held when this copy last
+ *        synced (name → `$uuid`): one the document no longer has was removed in the app, and leaves the
+ *        file that declares it. ⛔ Until 2026-12-28 a pull left it there, and the next push sent it again.
  * @param {string|null} [params.scope] - the scope the push qualified a `schema` from
  *        `@/x` with — the site's foundation's — so it is written back as `@/x`.
  *        Defaults to the scope of the foundation ref the pulled document carries
@@ -533,11 +536,13 @@ function typedQueryFolders(siteRoot, recordsRoot, scope, own, keyTypes) {
   return out
 }
 
-export function declarationsToQueriesYml({ document, siteRoot, scope, foundation = null, ...rest }) {
+export function declarationsToQueriesYml({ document, siteRoot, scope, foundation = null, synced = null, ...rest }) {
   refuseOrgOption(rest, 'declarationsToQueriesYml')
   const decls = Array.isArray(document?.queries) ? document.queries : []
   const report = {}
-  if (decls.length === 0) return report
+  const held = new Set(decls.map((d) => d?.name))
+  const gone = Object.keys(synced ?? {}).filter((name) => !held.has(name))
+  if (decls.length === 0 && gone.length === 0) return report
 
   // The foundation's data schemas and section types, loaded ONCE for the whole projection — which
   // of the scope's schemas are its own, and the types of its data keys.
@@ -565,8 +570,8 @@ export function declarationsToQueriesYml({ document, siteRoot, scope, foundation
     queries[name] = decl
   }
 
-  if (Object.keys(queries).length > 0) {
-    report.queries = writeQueriesConfig(siteRoot, queries)
+  if (Object.keys(queries).length > 0 || gone.length > 0) {
+    report.queries = writeQueriesConfig(siteRoot, queries, { gone })
   }
   return report
 }

@@ -146,11 +146,27 @@ describe('writeSiteConfig / writeThemeFile', () => {
     expect(obj).toEqual({ foundation: '@acme/base', name: 'New', languages: ['en', 'fr'] })
   })
 
-  it('shallow-merges an object value one level deep (theme.yml)', () => {
-    writeFileSync(join(dir, 'theme.yml'), 'vars:\n  header-height: 4rem\n  accent: blue\n')
-    writeThemeFile(dir, { vars: { accent: 'red' }, mode: 'dark' })
-    const obj = yaml.load(readFileSync(join(dir, 'theme.yml'), 'utf8'))
-    expect(obj).toEqual({ vars: { 'header-height': '4rem', accent: 'red' }, mode: 'dark' })
+  it('merges a map one level deep, except the ones an owner clears an entry of in the app', () => {
+    writeFileSync(join(dir, 'site.yml'), 'build:\n  prerender: true\nseo:\n  image: a.png\n  changefreq: weekly\nplaceholders:\n  phone: 555\n  currency: CAD\n')
+    writeSiteConfig(dir, { build: { base: '/x/' }, seo: { changefreq: 'weekly' }, placeholders: { currency: 'CAD' } })
+    const obj = yaml.load(readFileSync(join(dir, 'site.yml'), 'utf8'))
+    expect(obj).toEqual({ build: { prerender: true, base: '/x/' }, seo: { changefreq: 'weekly' }, placeholders: { currency: 'CAD' } })
+  })
+
+  // ⛔ Until 2026-12-28 theme.yml was merged one level deep, so a colour put back to its default in the app
+  // stayed in the file, and the next push set it again.
+  it('writes theme.yml whole, as a push sends it', () => {
+    writeFileSync(join(dir, 'theme.yml'), 'vars:\n  header-height: 4rem\n  accent: blue\nmode: light\n')
+    writeThemeFile(dir, { vars: { accent: 'red' } })
+    expect(yaml.load(readFileSync(join(dir, 'theme.yml'), 'utf8'))).toEqual({ vars: { accent: 'red' } })
+  })
+
+  it('makes no theme.yml for a theme with nothing in it, and leaves one of comments as it is', () => {
+    expect(writeThemeFile(dir, {})).toBe('unchanged')
+    expect(existsSync(join(dir, 'theme.yml'))).toBe(false)
+    writeFileSync(join(dir, 'theme.yml'), '# colors:\n')
+    expect(writeThemeFile(dir, {})).toBe('unchanged')
+    expect(readFileSync(join(dir, 'theme.yml'), 'utf8')).toBe('# colors:\n')
   })
 
   it('creates the file when absent', () => {
@@ -233,9 +249,9 @@ describe('⭐ a config file is EDITED, not re-dumped — its comments stay (F1)'
     expect(read()).toBe(STARTER.replace('languages: [en, es]', 'languages: [en, fr]'))
   })
 
-  it("theme.yml's one-level merge edits the entry inside, and keeps the comment beside it", () => {
+  it('theme.yml has the entry inside edited, and keeps the comment beside it', () => {
     writeFileSync(join(dir, 'theme.yml'), '# Theme\nvars:\n  # the bar\n  header-height: 4rem\n  accent: blue\n')
-    writeThemeFile(dir, { vars: { accent: 'red' } })
+    writeThemeFile(dir, { vars: { 'header-height': '4rem', accent: 'red' } })
     expect(readFileSync(join(dir, 'theme.yml'), 'utf8')).toBe('# Theme\nvars:\n  # the bar\n  header-height: 4rem\n  accent: red\n')
   })
 
