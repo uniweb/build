@@ -70,6 +70,7 @@ export function pageUnits(items) {
  *   names by its new name
  * @returns {{
  *   moved: Array<{ from: string, to: string }>,
+ *   removed: string[],
  *   items: Object<string,string>,
  *   names: Map<string, Map<string, string|null>>,
  *   arrived: Set<object>,
@@ -78,7 +79,8 @@ export function pageUnits(items) {
  *   fileNow: (path: string) => string,
  *   leaves: (path: string) => boolean,
  *   done: () => void,
- * }} `moved`, each directory or `.md` file that moved; `items`, by where the files have each unit now; `names`,
+ * }} `moved`, each directory or `.md` file that moved; `removed`, those of a deleted page whose address another
+ *   takes; `items`, by where the files have each unit now; `names`,
  *   for each level by its route, what a page listed there by a name is called now, or null for one that left;
  *   `arrived`, the pages put on a level they weren't on; `homes`, the directory each page's text is written in;
  *   `addressNow`, the address (`/about`, `/blog/:slug`) of the page that was at one, or null where it was
@@ -266,6 +268,7 @@ export function followPageMoves({ siteRoot, pagesDir, pages, files, items, sourc
   }
   return {
     moved: moves.map(({ from, to }) => ({ from, to })),
+    removed: gone.map(({ from }) => from),
     items: itemsNow(items, unitNow, gone),
     names: listNames(next, { units, live, deleted, sourceLocale, segments }),
     arrived: new Set([...next.moves.values()].filter(({ arrives }) => arrives).map(({ record }) => record)),

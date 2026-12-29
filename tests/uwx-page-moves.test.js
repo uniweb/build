@@ -253,10 +253,11 @@ describe('⭐ a page renamed or moved in the app takes its directory with it', (
   }
 
   it('one that takes the address of a page the owner deleted: that one’s files go, and its own are there', async () => {
-    const { doc } = await whenTheOwner((doc) => {
+    const { doc, report } = await whenTheOwner((doc) => {
       remove(doc, at(doc, 'contact'))
       at(doc, 'about').slug = { en: 'contact' }
     })
+    expect(report.pagesRemoved).toEqual([join(dir, 'pages/3-contact')])
     expect(has('pages/3-contact')).toBe(false)
     expect(read('pages/2-contact/2-more.md')).toBe(SITE['pages/2-about/2-more.md'])
     expect(has('pages/2-contact/1-form.md')).toBe(false)
@@ -332,6 +333,19 @@ describe('⭐ a page renamed or moved in the app takes its directory with it', (
     expect(readdirSync(join(dir, 'pages')).sort()).toEqual(['2-about', '3-contact', 'guide', 'home'])
     pull(doc, before)
     expect(filesIn('pages/3-contact/about')).toHaveLength(9)
+  })
+
+  it('CONTROL — a page deleted, or that changes form, is said to be gone from its directory; one that moves is not', async () => {
+    const { report } = await whenTheOwner((doc) => {
+      remove(doc, at(doc, 'contact'))
+      at(doc, 'about').slug = { en: 'company' }
+      const jobs = remove(doc, at(doc, 'company/jobs'))
+      jobs.mode = 'atomic'
+      under(at(doc, 'guide'), jobs)
+    })
+    expect(report.held).toEqual([])
+    expect(has('pages/guide/jobs.md')).toBe(true)
+    expect(report.pagesRemoved.map((p) => relative(dir, p)).sort()).toEqual(['pages/2-company/1-jobs', 'pages/3-contact'])
   })
 
   it('CONTROL — with nothing done in the app, no file changes', async () => {

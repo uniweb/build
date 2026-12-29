@@ -1028,6 +1028,7 @@ function pruneOrphanPageDirs(pagesDir, keepDirs, report, holds = () => false, on
     if ((only && !only.has(p)) || !statSync(p).isDirectory() || holds(p)) continue
     rmSync(p, { recursive: true, force: true })
     report.deleted.push(p)
+    report.pagesRemoved.push(p)
   }
 }
 
@@ -1843,6 +1844,7 @@ function prunePagesTree(pages, pagesDir, sourceLocale, report, ctx = null, route
   const taken = new Set([...incomingDirs, ...incomingFiles].map((name) => join(pagesDir, name)))
   for (const p of ctx?.formerly ?? []) {
     if (dirname(p) !== pagesDir || taken.has(p) || !existsSync(p) || holdsKept(ctx, p) || ctx.files?.holds?.(p)) continue
+    if (statSync(p).isDirectory()) report.pagesRemoved.push(p)
     rmSync(p, { recursive: true, force: true })
     report.deleted.push(p)
   }
@@ -2163,13 +2165,15 @@ function seenPageSections(items) {
  * @param {Object<string,string>} [params.priorQueries] - and its queries' identity then (name →
  *        `$uuid`): with `prune`, one of these the document no longer has was removed in the app, and
  *        leaves the file that declares it
- * @returns {{ config: object, collections: object, locales: object, pages: string[], sections: string[], layout: string[], deleted: string[], renamed: object[] }}
+ * @returns {{ config: object, collections: object, locales: object, pages: string[], sections: string[], layout: string[], deleted: string[], pagesRemoved: string[], renamed: object[], items: object }}
+ *   `pagesRemoved`, of the deleted, each directory a page is no longer in; `items`, `$uuid` by unit path as the
+ *   files have each item now
  */
 export function siteContentDocumentToProject({ document, siteRoot, backend = null, sourceLocale = documentSourceLocale(document), prune = false, keepAuthoredFoundation = false, scope, dataModel = null, sectionType = DEFAULT_SECTION_TYPE, writableMounts = [], priorItems = null, priorQueries = null, foundation = null, pageFields = null, settingsFields = null }) {
   // Before anything is written: a pull that would leave content out of the files stops here.
   refuseContentFilesCannotHold(document, sourceLocale)
 
-  const report = { config: null, collections: null, locales: null, assets: null, pages: [], sections: [], layout: [], deleted: [], renamed: [], leftAlone: [], held: [], mountedPages: [], mountRoutes: [] }
+  const report = { config: null, collections: null, locales: null, assets: null, pages: [], sections: [], layout: [], deleted: [], pagesRemoved: [], renamed: [], leftAlone: [], held: [], mountedPages: [], mountRoutes: [] }
 
   // Where the tree goes is what this project's own `site.yml` says — the file the next push and the
   // build read, and one a document never writes `paths` into. See `siteContentDirs`.
@@ -2197,6 +2201,8 @@ export function siteContentDocumentToProject({ document, siteRoot, backend = nul
   // everything kept in it, is where the site has the page now.
   const follow = followPageMoves({ siteRoot, pagesDir, pages: document?.pages, files: asSynced, items: synced, sourceLocale, prune, held: mountRoutes.held, segments: mountRoutes.renamed })
   report.renamed.push(...follow.moved)
+  report.deleted.push(...follow.removed)
+  report.pagesRemoved.push(...follow.removed)
   // For each unit, where the files keep it now: for a page the pull holds, where a push reads it.
   const items = (report.items = follow.items)
   const files = follow.moved.length ? keptAt(items) : asSynced
