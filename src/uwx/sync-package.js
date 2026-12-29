@@ -55,7 +55,13 @@ const cacheKey = (entity) => `${entity.model} ${entity.id}`
 // changed there since this copy last took it is refused. ⛔ Until 2026-12-28 it went with none, though
 // the caller held it, so a push or a publish took every record added in the app since the last pull off
 // the live site, and moved and renamed the rest back, with nothing said (measured on a local backend).
-const withBaseVersion = (baseVersions, itemBaseVersions, { every = false, folderUuid = null } = {}) => (entity) => {
+//
+// ⭐ AND THE SITE'S CONTENT SAYS WHERE ITS FILES HAD EACH PAGE AND SECTION AT THE LAST SYNC (`arrangement`).
+// A version covers what an item says and nothing of where it sits, and the document gives every item a
+// place whether or not anyone here moved it. ⛔ Until 2026-12-28 nothing told the two apart, so a push from a
+// copy that was behind put back every page and section the site's owner had moved in the app, exit 0
+// [Diego, 2026-12-28: a push moves a page or a section only if the developer moved it].
+const withBaseVersion = (baseVersions, itemBaseVersions, { every = false, folderUuid = null, arrangement = null } = {}) => (entity) => {
   const uuid = entity?.document?.$uuid ?? (entity?.model === FOLDER_MODEL_NAME ? folderUuid : null)
   const v = uuid ? baseVersions[uuid] : null
   // Per-item preconditions.
@@ -84,8 +90,16 @@ const withBaseVersion = (baseVersions, itemBaseVersions, { every = false, folder
     }
     if (!Object.keys(items).length) items = null
   }
+  // Beside the versions or not at all: a push that states none is unconditional, in what it says and in
+  // where it puts it, and the backend refuses an arrangement that comes without them.
+  const placed = every && items && arrangement && Object.keys(arrangement).length ? arrangement : null
   if (!v && !items) return entity
-  return { ...entity, ...(v ? { baseVersion: v } : {}), ...(items ? { itemBaseVersions: items } : {}) }
+  return {
+    ...entity,
+    ...(v ? { baseVersion: v } : {}),
+    ...(items ? { itemBaseVersions: items } : {}),
+    ...(placed ? { baseArrangement: placed } : {})
+  }
 }
 
 function emitLane(entities, exporter, exportedAt, extraModels = []) {
@@ -345,6 +359,10 @@ function rewriteEntityAssets(node, map, ids, bare = null) {
  *        present and items the files dropped — so the backend refuses only the items
  *        that genuinely moved, and deletes only what this copy saw (`withBaseVersion`).
  *        Omit to push unconditionally.
+ * @param {object} [opts.baseArrangement] - where this copy's files had each page and
+ *        section at its last sync, by `$uuid` (`site-diff.js::arrangementOf`). Sent on the
+ *        site-content entity as `entries[].base_arrangement`, so the backend moves only what
+ *        the files moved since. Omit to push every position as the files have it.
  * @param {Object<string,string>} [opts.baseVersions] - backend-uuid → opaque
  *        `version` token, the push gate's optimistic-concurrency precondition.
  *        Each sent entity whose `$uuid` the map knows carries it as a top-level
@@ -416,7 +434,8 @@ export async function emitSyncPackages(siteRoot, opts = {}) {
   const priorHashes = opts.priorHashes || {}
   const sendAll = !!opts.sendAll
   const stamp = withBaseVersion(opts.baseVersions || {}, opts.itemBaseVersions || {}, { folderUuid: opts.folderUuid ?? null })
-  const stampSite = withBaseVersion(opts.baseVersions || {}, opts.itemBaseVersions || {}, { every: true })
+  const arrangement = opts.baseArrangement ?? null
+  const stampSite = withBaseVersion(opts.baseVersions || {}, opts.itemBaseVersions || {}, { every: true, arrangement })
   const exporter = opts.exporter
   const exportedAt = opts.exportedAt
   refuseOrgOption(opts, 'emitSyncPackages')
@@ -775,7 +794,7 @@ export async function emitSyncPackages(siteRoot, opts = {}) {
       ? withBaseVersion(
           opts.baseVersions || {},
           Object.fromEntries(Object.entries(opts.itemBaseVersions || {}).filter(([uuid]) => !leftOut.has(uuid))),
-          { every: true }
+          { every: true, arrangement }
         )
       : stampSite
     siteContent = { ...emitLane([stamp(siteEntity)], exporter, exportedAt), index: [{ kind: 'site' }] }

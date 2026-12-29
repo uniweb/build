@@ -135,6 +135,12 @@ export function emitEntitySyncPackage({
     if (entity.itemBaseVersions && Object.keys(entity.itemBaseVersions).length) {
       entry.item_base_versions = entity.itemBaseVersions
     }
+    // And where the producer's files had each item at the last sync, by `$uuid` alone, in the document's
+    // own shape: what tells an item it moved from one moved on the backend since. Same rules again:
+    // top-level on the entry, omitted = unconditional.
+    if (entity.baseArrangement && Object.keys(entity.baseArrangement).length) {
+      entry.base_arrangement = entity.baseArrangement
+    }
     entries.push(entry)
   }
 

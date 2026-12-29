@@ -468,6 +468,20 @@ describe('emitSyncPackages — per-item preconditions (item_base_versions)', () 
     expect(entry.extra).toBeUndefined()
   })
 
+  // Where this copy's files had each page and section at its last sync: with it a backend moves only what the
+  // developer moved since. It refuses one with no item versions beside it, so it never goes alone.
+  it('⭐ states the arrangement of the last sync beside them, and only beside them', async () => {
+    writeSiteEntityUuid(SITE, ORIGIN, 'u-site-1')
+    const baseArrangement = { pages: [{ $uuid: 'u-1' }, { $uuid: 'u-gone', page_sections: [{ $uuid: 'u-2' }] }] }
+    const entryOf = async (opts) => manifestOf((await emitSyncPackages(SITE, { backend: ORIGIN, itemUuids: {}, ...opts })).siteContent.buffer).entries[0]
+    expect((await entryOf({ baseArrangement, itemBaseVersions: { 'u-1': 'v' } })).base_arrangement).toEqual(baseArrangement)
+    for (const opts of [{ baseArrangement }, { baseArrangement, itemBaseVersions: {} }, { itemBaseVersions: { 'u-1': 'v' } }]) {
+      expect('base_arrangement' in (await entryOf(opts))).toBe(false)
+    }
+    const hashes = async (opts) => (await emitSyncPackages(SITE, { backend: ORIGIN, itemUuids: {}, ...opts })).hashes
+    expect(await hashes({ baseArrangement, itemBaseVersions: { 'u-1': 'v' } })).toEqual(await hashes({}))
+  })
+
   it('does not perturb the content hash — adopting tokens must not re-push a site', async () => {
     writeSiteEntityUuid(SITE, ORIGIN, 'u-site-1')
     const plain = await emitSyncPackages(SITE, { itemUuids: {} })

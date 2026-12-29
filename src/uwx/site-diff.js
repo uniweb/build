@@ -45,6 +45,11 @@
 //
 // Either base may be missing; the affected side degrades to "unknown" and is
 // reported as unattributed rather than guessed at.
+//
+// ⭐ AND A UNIT'S PATH SAYS WHERE IT SITS, so it names the same unit on both sides only while
+// neither moved it. A page the app put under another is at another path in the backend's document,
+// with everything below it. So the two documents are paired by `$uuid` (`pairedPaths`), and where a
+// unit sits is compared apart from what it says (`arrangementOf`, `movesBetween`).
 
 import { entityContentHash } from './records.js'
 import { sectionFileBases, pageDirName, layoutSectionPaths } from './site-project.js'
@@ -179,6 +184,145 @@ export function collectUnitUuids(doc, sourceLocale) {
   return out
 }
 
+const uuidOf = (record) => (typeof record?.$uuid === 'string' && record.$uuid ? record.$uuid : null)
+
+// What a document is arranged in, at its top and below an item: a page's sections, and the pages or
+// sections under one.
+const TOP_LISTS = ['pages', 'layout_sections']
+const LISTS_BELOW = ['page_sections', '$children']
+
+/**
+ * ⭐ WHERE EACH PAGE AND SECTION SITS, and nothing of what any says: the document's own shape, with
+ * each item's `$uuid` alone.
+ *
+ * This is what lets a push tell a page the developer moved from one the app moved. A copy keeps the
+ * arrangement its files had at its last sync (`unitBases.arrangement`, cli): while they still have it,
+ * nobody here moved anything, and wherever the app has put a page since is the app's [Diego, 2026-12-28:
+ * a push moves a page or a section only if the developer moved it].
+ *
+ * An item with no `$uuid` is new, and is left out with what is below it: the caller that has just
+ * learned it stamps it first (`stampUnitUuids`).
+ *
+ * @param {object} doc
+ * @returns {{ pages?: object[], layout_sections?: object[] }} each item `{ $uuid, page_sections?, $children? }`
+ */
+export function arrangementOf(doc) {
+  const items = (list) =>
+    (Array.isArray(list) ? list : []).flatMap((record) => {
+      const uuid = uuidOf(record)
+      if (!uuid) return []
+      const item = { $uuid: uuid }
+      for (const key of LISTS_BELOW) {
+        const below = items(record[key])
+        if (below.length) item[key] = below
+      }
+      return [item]
+    })
+  const out = {}
+  for (const key of TOP_LISTS) {
+    const list = items(doc?.[key])
+    if (list.length) out[key] = list
+  }
+  return out
+}
+
+// Each list of an arrangement, by a key that names it on both sides: the `$uuid` it is under, and which of
+// that item's lists it is. `{ <key>: { under, list, items: [<$uuid>] } }`
+function arrangedLists(arrangement) {
+  const out = new Map()
+  const add = (items, under, list) => {
+    if (!Array.isArray(items)) return
+    out.set(`${under ?? ''}/${list}`, { under, list, items: items.map(uuidOf).filter(Boolean) })
+    for (const item of items) for (const key of LISTS_BELOW) add(item?.[key], uuidOf(item), key)
+  }
+  for (const key of TOP_LISTS) add(arrangement?.[key], null, key)
+  return out
+}
+
+/**
+ * What sits elsewhere in one arrangement than in another, over what both hold: each item under another
+ * parent, and each list whose items are in another order. What only one side holds was added or removed,
+ * and moved nothing.
+ *
+ * @param {object} was - an arrangement (`arrangementOf`)
+ * @param {object} now
+ * @returns {Array<{ item: string, under: string|null, list: string } | { order: true, under: string|null, list: string }>}
+ *   `under`, the `$uuid` it is under in `now`, or null at the top; `list`, which list there
+ */
+export function movesBetween(was, now) {
+  const before = arrangedLists(was)
+  const after = arrangedLists(now)
+  const listOf = (lists) => new Map([...lists].flatMap(([key, { items }]) => items.map((uuid) => [uuid, key])))
+  const wasIn = listOf(before)
+  const nowIn = listOf(after)
+  const out = []
+  for (const [key, { under, list, items }] of after) {
+    for (const uuid of items) if (wasIn.has(uuid) && wasIn.get(uuid) !== key) out.push({ item: uuid, under, list })
+    const stayed = (before.get(key)?.items || []).filter((uuid) => nowIn.get(uuid) === key)
+    if (items.filter((uuid) => wasIn.get(uuid) === key).join() !== stayed.join()) out.push({ order: true, under, list })
+  }
+  return out
+}
+
+const moveKey = (move) => (move.order ? `order:${move.under ?? ''}/${move.list}` : `item:${move.item}`)
+
+/**
+ * ⭐ THE BACKEND'S UNITS UNDER THE PATHS OUR FILES GIVE THEM: `<their path>` → `<our path>`, for each unit
+ * of ours the backend's document holds.
+ *
+ * Paired by `$uuid`, whatever either side calls it: a page moved or renamed in the app is at another path
+ * there, and so is every section and page below it. One we sent as new has no `$uuid` of ours, and is found
+ * where it was sent: under the page it was sent under, wherever that page is now.
+ *
+ * ⛔ Until 2026-12-28 the two were paired path by path, so everything of a page the app had renamed read as
+ * one thing added there and another of ours gone.
+ *
+ * @param {object} ours - the document we sent, or would send
+ * @param {object} theirs - the backend's
+ * @returns {Map<string, string>}
+ */
+export function pairedPaths(ours, theirs) {
+  const theirPath = new Map()
+  const theirPaths = new Set()
+  walkSiteUnits(theirs, (path, record) => {
+    theirPaths.add(path)
+    const uuid = uuidOf(record)
+    if (uuid && !theirPath.has(uuid)) theirPath.set(uuid, path)
+  })
+  const folder = (path) => path.slice(0, path.lastIndexOf('/'))
+  const theirFolder = new Map()
+  const out = new Map()
+  const mine = []
+  walkSiteUnits(ours, (path, record, kind) => mine.push({ path, uuid: uuidOf(record), kind }))
+  const known = new Set(mine.map(({ uuid }) => theirPath.get(uuid)).filter(Boolean))
+  for (const { path, uuid, kind } of mine) {
+    let there = uuid ? theirPath.get(uuid) : undefined
+    if (!uuid) {
+      // A page's own folder is new with it, so what it sits under is one level up.
+      const own = folder(path)
+      const under = kind === 'page' ? folder(own) : own
+      const at = kind === 'info' ? path : `${theirFolder.get(under) ?? under}${path.slice(under.length)}`
+      if (theirPaths.has(at) && !known.has(at)) there = at
+    }
+    if (there === undefined || out.has(there)) continue
+    out.set(there, path)
+    if (kind === 'page') theirFolder.set(folder(path), folder(there))
+  }
+  return out
+}
+
+/**
+ * What is keyed by the backend's unit paths, under ours where we have the unit (`pairedPaths`). Where the
+ * app moved a page away and put another at its path, that path is ours: the one our files have there.
+ */
+export function underOurPaths(byPath, paths) {
+  const entries = Object.entries(byPath)
+  return Object.fromEntries([
+    ...entries.filter(([path]) => !paths.has(path)),
+    ...entries.filter(([path]) => paths.has(path)).map(([path, value]) => [paths.get(path), value])
+  ])
+}
+
 /**
  * Stamp known `$uuid`s onto a document we are about to push, so the backend matches
  * our items instead of re-minting them.
@@ -242,13 +386,21 @@ export function stampUnitUuids(doc, pathToUuid = {}, sourceLocale) {
  * @param {Object<string,string>} [bases.remote] - unit hashes of THEIR document as
  *        of the last sync. Enables "did they change it". Never compare this against
  *        a locally-derived hash.
+ * @param {object} [bases.arrangement] - where each page and section sat in our files at the
+ *        last sync (`arrangementOf`). Enables "who moved it".
+ * @param {Object<string,string>} [bases.uuids] - the `$uuid` of each unit by the path our files
+ *        had it at then, by which one they dropped is known in the backend's document.
  * @returns {{
  *   knowsLocal: boolean, knowsRemote: boolean,
  *   changedUpstream: string[], changedLocally: string[], changedBoth: string[],
  *   changedUnattributed: string[],
  *   addedUpstream: string[], addedLocally: string[], identical: string[],
  *   removedUpstream: string[], removedUpstreamChangedHere: string[],
- * }} each list holding repo-relative paths, sorted.
+ *   removedLocally: string[], removedLocallyChangedUpstream: string[],
+ *   movedUpstream: object[], movedLocally: object[], movedBoth: object[], movedUnattributed: object[],
+ *   removedLocallyMovedUpstream: object[],
+ * }} each list of units holding repo-relative paths, sorted, and ours for a unit both sides hold; each
+ *   `moved…` list holding what `describeMoves` says
  */
 export function diffSiteUnits(localDoc, remoteDoc, bases = {}) {
   const localBase = bases.local || {}
@@ -256,14 +408,20 @@ export function diffSiteUnits(localDoc, remoteDoc, bases = {}) {
   const knowsLocal = Object.keys(localBase).length > 0
   const knowsRemote = Object.keys(remoteBase).length > 0
 
+  // One our files dropped is named as they had it: the app may hold it at another path by now.
+  const paths = pairedPaths(localDoc, remoteDoc)
+  const ourOwn = new Set(Object.values(collectUnitUuids(localDoc)))
+  const had = new Map(Object.entries(bases.uuids || {}).filter(([, uuid]) => !ourOwn.has(uuid)).map(([path, uuid]) => [uuid, path]))
+  for (const [path, uuid] of Object.entries(collectUnitUuids(remoteDoc))) if (had.has(uuid) && !paths.has(path)) paths.set(path, had.get(uuid))
   const local = collectSiteUnits(localDoc)
-  const remote = collectSiteUnits(remoteDoc)
+  const remote = new Map(Object.entries(underOurPaths(Object.fromEntries(collectSiteUnits(remoteDoc)), paths)))
 
   const out = {
     knowsLocal, knowsRemote,
     changedUpstream: [], changedLocally: [], changedBoth: [], changedUnattributed: [],
     addedUpstream: [], addedLocally: [], identical: [],
     removedUpstream: [], removedUpstreamChangedHere: [],
+    removedLocally: [], removedLocallyChangedUpstream: [],
   }
 
   for (const path of new Set([...local.keys(), ...remote.keys()])) {
@@ -281,7 +439,15 @@ export function diffSiteUnits(localDoc, remoteDoc, bases = {}) {
       else out.removedUpstream.push(path)
       continue
     }
-    if (r && !l) { out.addedUpstream.push(path); continue }
+    //
+    // And one both sides had at the last sync, which our files dropped, is our own removal.
+    // ⛔ Until 2026-12-28 it was listed as "Added upstream".
+    if (r && !l) {
+      if (!localBase[path] || !remoteBase[path]) out.addedUpstream.push(path)
+      else if (entityContentHash(r) !== remoteBase[path]) out.removedLocallyChangedUpstream.push(path)
+      else out.removedLocally.push(path)
+      continue
+    }
 
     // Each side against its OWN base. A missing base entry is UNKNOWN, not unchanged.
     const weChanged = knowsLocal && localBase[path] ? entityContentHash(l) !== localBase[path] : null
@@ -302,7 +468,140 @@ export function diffSiteUnits(localDoc, remoteDoc, bases = {}) {
   }
 
   for (const k of Object.keys(out)) if (Array.isArray(out[k])) out[k].sort()
+  return { ...out, ...diffMoves(localDoc, remoteDoc, bases) }
+}
+
+// Who moved what: where the two documents hold a page or a section apart, against where our files had
+// it at the last sync. With no such base the side is unknown, and said so.
+function diffMoves(localDoc, remoteDoc, { arrangement: base, uuids }) {
+  const here = arrangementOf(localDoc)
+  const there = arrangementOf(remoteDoc)
+  const byKey = (moves) => new Map(moves.map((move) => [moveKey(move), move]))
+  const weMoved = base ? byKey(movesBetween(base, here)) : null
+  const theyMoved = base ? byKey(movesBetween(base, there)) : null
+  const names = unitNames(localDoc, remoteDoc, uuids)
+  const name = (move) => nameMoves([move], names)[0]
+  const out = { movedUpstream: [], movedLocally: [], movedBoth: [], movedUnattributed: [], removedLocallyMovedUpstream: [] }
+  for (const move of movesBetween(here, there)) {
+    const key = moveKey(move)
+    const ours = weMoved?.get(key)
+    if (!base) out.movedUnattributed.push(name(move))
+    else if (ours && theyMoved.has(key)) out.movedBoth.push({ ...name(move), ...(ours.item ? { here: name(ours) } : {}) })
+    else if (ours) out.movedLocally.push(name(ours))
+    else out.movedUpstream.push(name(move))
+  }
+  // One our files dropped and someone put elsewhere there since: named by neither line above.
+  const ourOwn = new Set(Object.values(collectUnitUuids(localDoc)))
+  for (const move of theyMoved?.values() ?? []) if (move.item && !ourOwn.has(move.item)) out.removedLocallyMovedUpstream.push(name(move))
   return out
+}
+
+/**
+ * Each unit's path by its `$uuid`: ours where our document holds it, else where our files had it at the last
+ * sync (`uuids`, path → `$uuid`), else the backend's.
+ */
+export function unitNames(ours, theirs, uuids = {}) {
+  const names = {}
+  for (const paths of [collectUnitUuids(theirs), uuids, collectUnitUuids(ours)]) {
+    for (const [path, uuid] of Object.entries(paths)) names[uuid] = path
+  }
+  return names
+}
+
+/**
+ * Moves (`movesBetween`) with a unit's path in the place of each `$uuid`, as `describeMoves` says them.
+ *
+ * @param {object[]} moves
+ * @param {Object<string,string>} names - path by `$uuid` (`unitNames`)
+ * @returns {Array<{ unit?: string, order?: true, under: string|null, list: string }>}
+ */
+export function nameMoves(moves, names) {
+  const pathOf = (uuid) => (uuid ? names[uuid] ?? uuid : null)
+  return moves.map(({ item, order, under, list }) => ({ ...(order ? { order } : { unit: pathOf(item) }), under: pathOf(under), list }))
+}
+
+/**
+ * Moves in words, for a line that lists them: `the order of the top-level pages`, `pages/pricing, now
+ * under pages/about`. `label` says a section's unit as the file it is in, as in `describeSiteDiff`.
+ *
+ * @param {object[]} moves - from `nameMoves`, or a `moved…` list of `diffSiteUnits`
+ * @returns {string[]}
+ */
+export function describeMoves(moves, { label = (path) => path } = {}) {
+  const { said, place, what } = placesInWords(label)
+  return (moves || []).map((move) =>
+    move.order
+      ? `the order of ${what(move)}`
+      : move.here
+        ? `${said(move.unit)}, ${place(move)} there and ${place(move.here)} here`
+        : `${said(move.unit)}, now ${place(move)}`
+  )
+}
+
+const isPageUnit = (path) => /\/(page|folder)\.yml$/.test(path)
+
+// A page by its directory, a section by the file it is in; where one sits; and a list by whose it is.
+function placesInWords(label) {
+  const said = (path) => (isPageUnit(path) ? path.slice(0, path.lastIndexOf('/')) : label(path))
+  const place = ({ under, list }) =>
+    under === null ? 'at the top level' : list === 'page_sections' ? `on ${said(under)}` : `under ${said(under)}`
+  const what = ({ under, list }) => {
+    if (list === 'layout_sections') return 'the layout sections'
+    if (under === null) return 'the top-level pages'
+    return list === 'page_sections' ? `the sections of ${said(under)}` : `the ${isPageUnit(under) ? 'pages' : 'sections'} under ${said(under)}`
+  }
+  return { said, place, what }
+}
+
+/**
+ * Why a push was refused over where something sits: the refusal's `stale_places`, one
+ * `{ why, section, parent, items }` for each clash, each as a sentence.
+ *
+ * @param {*} places
+ * @param {object} docs
+ * @param {object} docs.ours - the document the push sent
+ * @param {object|null} docs.theirs - the backend's, for what our files do not hold
+ * @param {Object<string,string>} [docs.uuids] - as in `diffSiteUnits`' bases
+ * @param {{ label?: Function }} [opts] - as in `describeSiteDiff`
+ * @returns {string[]}
+ */
+export function describeStalePlaces(places, { ours, theirs, uuids }, { label = (path) => path } = {}) {
+  const names = unitNames(ours, theirs, uuids)
+  const inOurs = new Set(Object.values(collectUnitUuids(ours)))
+  const { said, place, what } = placesInWords(label)
+  const name = (uuid) => (names[uuid] ? said(names[uuid]) : 'an item')
+  const both = (uuids) => uuids.map(name).join(' and ')
+  // The backend names a child's list by its Section, the parent's own; a document, by `$children`.
+  const listAt = ({ section, parent }) => {
+    const under = parent ? names[parent] ?? null : null
+    const nested = under && (section === 'pages' || !isPageUnit(under))
+    return { under, list: nested ? '$children' : section }
+  }
+  const ourPlace = new Map([...arrangedLists(arrangementOf(ours)).values()].flatMap(({ under, list, items }) =>
+    items.map((uuid) => [uuid, { under: under ? names[under] ?? null : null, list }])
+  ))
+  const lines = []
+  for (const clash of Array.isArray(places) ? places : []) {
+    const items = Array.isArray(clash?.items) ? clash.items : []
+    const [first] = items
+    if (clash?.why === 'order') lines.push(`You and someone else both rearranged ${what(listAt(clash))}.`)
+    else if (clash?.why === 'cycle' && items.length) lines.push(`${both(items)} were each put under the other.`)
+    else if (clash?.why === 'moved' && first) {
+      lines.push(
+        inOurs.has(first)
+          ? `${name(first)} was put in two places: ${place(listAt(clash))} on the site, and ${place(ourPlace.get(first))} in your files.`
+          : `${name(first)} is no longer in your files, and someone else has put it ${place(listAt(clash))}.`
+      )
+    } else if (clash?.why === 'deleted' && first) {
+      const [were, sit] = items.length === 1 ? ['was', 'sits'] : ['were', 'sit']
+      lines.push(
+        inOurs.has(clash.parent)
+          ? `${both(items)} ${sit} under ${name(clash.parent)} in your files, and someone else has removed ${name(clash.parent)}.`
+          : `${both(items)} ${were} put under ${name(clash.parent)} on the site, and ${name(clash.parent)} is no longer in your files.`
+      )
+    }
+  }
+  return lines
 }
 
 /**
@@ -315,18 +614,26 @@ export function diffSiteUnits(localDoc, remoteDoc, bases = {}) {
 export function describeSiteDiff(diff, { limit = 8, label = (path) => path } = {}) {
   const lines = []
   // Never let a long list silently truncate into something that reads complete.
-  const list = (paths) => {
-    const xs = paths.map(label)
-    return xs.length > limit ? `${xs.slice(0, limit).join(', ')} … and ${xs.length - limit} more` : xs.join(', ')
-  }
+  const listed = (xs, between = ', ') =>
+    xs.length > limit ? `${xs.slice(0, limit).join(between)} … and ${xs.length - limit} more` : xs.join(between)
+  const list = (paths) => listed(paths.map(label))
+
+  const moves = (entries) => listed(describeMoves(entries, { label }), '; ')
 
   if (diff.addedUpstream.length) lines.push(`Added upstream — forcing DELETES these: ${list(diff.addedUpstream)}`)
   if (diff.changedBoth.length) lines.push(`Changed on both sides: ${list(diff.changedBoth)}`)
+  if (diff.movedBoth?.length) lines.push(`Moved on both sides: ${moves(diff.movedBoth)}`)
   if (diff.changedUpstream.length) lines.push(`Changed upstream — forcing discards these: ${list(diff.changedUpstream)}`)
+  if (diff.movedUpstream?.length) lines.push(`Moved upstream — forcing undoes these: ${moves(diff.movedUpstream)}`)
   if (diff.removedUpstreamChangedHere?.length) lines.push(`Removed upstream, and changed by you: ${list(diff.removedUpstreamChangedHere)}`)
+  if (diff.removedLocallyMovedUpstream?.length) lines.push(`Removed by you, and moved upstream: ${moves(diff.removedLocallyMovedUpstream)}`)
+  if (diff.removedLocallyChangedUpstream?.length) lines.push(`Removed by you, and changed upstream: ${list(diff.removedLocallyChangedUpstream)}`)
   if (diff.removedUpstream?.length) lines.push(`Removed upstream, still in your files: ${list(diff.removedUpstream)}`)
   if (diff.changedLocally.length) lines.push(`Changed by you: ${list(diff.changedLocally)}`)
+  if (diff.movedLocally?.length) lines.push(`Moved by you: ${moves(diff.movedLocally)}`)
+  if (diff.removedLocally?.length) lines.push(`Removed by you: ${list(diff.removedLocally)}`)
   if (diff.changedUnattributed.length) lines.push(`Differs, side unknown: ${list(diff.changedUnattributed)}`)
+  if (diff.movedUnattributed?.length) lines.push(`Placed differently, side unknown: ${moves(diff.movedUnattributed)}`)
   if (diff.addedLocally.length) lines.push(`Added by you (not upstream yet): ${list(diff.addedLocally)}`)
 
   // The good news is worth saying — but only when BOTH sides are actually known.
@@ -336,7 +643,11 @@ export function describeSiteDiff(diff, { limit = 8, label = (path) => path } = {
   // reassurance that can't be backed is worse than no reassurance.
   if (
     lines.length && diff.knowsLocal && diff.knowsRemote &&
-    !diff.changedBoth.length && !diff.changedUnattributed.length && !diff.removedUpstreamChangedHere?.length
+    !diff.changedBoth.length && !diff.changedUnattributed.length && !diff.removedUpstreamChangedHere?.length &&
+    !diff.removedLocallyChangedUpstream?.length && !diff.removedLocallyMovedUpstream?.length &&
+    !diff.movedBoth?.length && !diff.movedUnattributed?.length &&
+    // A page moved there into one moved or removed here is on neither side's list twice, and has no place.
+    !(diff.movedUpstream?.length && (diff.movedLocally?.length || diff.removedLocally?.length))
   ) {
     lines.push('No unit was changed on both sides — pulling should merge cleanly.')
   }
@@ -402,7 +713,6 @@ const KEYED_SECTIONS = {
  */
 export function siteItemsByKey(doc, sourceLocale = documentSourceLocale(doc)) {
   const out = new Map()
-  const uuidOf = (record) => (typeof record?.$uuid === 'string' && record.$uuid ? record.$uuid : null)
   const units = collectSiteUnits(doc, sourceLocale)
   walkSiteUnits(doc, (path, record) => {
     if (!out.has(`unit:${path}`)) out.set(`unit:${path}`, { uuid: uuidOf(record), record: units.get(path) })

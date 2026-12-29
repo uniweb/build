@@ -181,6 +181,16 @@ export {
   collectQueryUuids,
   siteItemsByKey,
   stampUnitUuids,
+  // Where each page and section sits, apart from what it says: what a copy keeps of its last sync, how
+  // the backend's document is paired with ours, and what moved between two.
+  arrangementOf,
+  movesBetween,
+  pairedPaths,
+  underOurPaths,
+  unitNames,
+  nameMoves,
+  describeMoves,
+  describeStalePlaces,
 } from './site-diff.js'
 // What a pull held, and what a push leaves out of it (`held-units.js`).
 export { heldUnitsOf, leaveHeldOut } from './held-units.js'
