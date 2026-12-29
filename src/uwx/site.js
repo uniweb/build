@@ -79,7 +79,8 @@ import {
   refuseUrlCharactersInTranslations,
   authoredId,
 } from '../site/content-collector.js'
-import { carrySectionFile, rewriteFileLinks } from '../site/file-links.js'
+import { collectSectionAssets } from '../site/assets.js'
+import { carrySectionFile, rewriteFileLinks, sectionFileOf } from '../site/file-links.js'
 import { refuseBinding, refuseUnder, refuseOutsideLanguage, warnDuplicateBindings } from '../site/data-fetcher.js'
 import { readLayoutFolder, layoutAreaRoute } from '../site/layout-folder.js'
 import { normalizeHideIn } from '../site/nav-visibility.js'
@@ -219,7 +220,11 @@ export function buildRouteOf(record, parentRoute, sourceLocale) {
 // (loadFreeformTranslation) — the override wins. Async because the free-form read
 // hits the filesystem. A page in a branch `exclude` names (the site's `i18n.exclude`) takes only a
 // translation written for its place, as the build gives it (`translationContext`).
-async function localizeContentTree(pages, layoutSections, sourceLocale, targetLocales, translations, siteRoot, exclude = null) {
+//
+// ⭐ A free-form body names a co-located file as the section's own does, `./team.svg`: it starts as a copy of it
+// (`uniweb i18n init-freeform`), and a static build reads it so. `media` is a push's sink for it. ⛔ Until 2026-12-29
+// the path went as it is written, so the language's page showed a broken picture on a site published with Uniweb.
+async function localizeContentTree(pages, layoutSections, sourceLocale, targetLocales, translations, siteRoot, { exclude = null, media = null } = {}) {
   const freeformBase = localesDir(siteRoot)
   // What a pull kept for this push to send back (`readKept`).
   const kept = readKept(siteRoot)
@@ -238,8 +243,11 @@ async function localizeContentTree(pages, layoutSections, sourceLocale, targetLo
     if (page) {
       const section = { stableId }
       for (const locale of targetLocales) {
-        const body = (await loadFreeformTranslation(section, page, locale, freeformBase))?.content
+        const own = await loadFreeformTranslation(section, page, locale, freeformBase)
+        const body = own?.content
         if (!body) continue
+        const file = sectionFileOf(record)
+        if (media && file) locateSectionMedia(collectSectionAssets({ content: body }, file, siteRoot), { siteRoot, filePath: own.filePath, sink: media })
         // Promote a bare source doc to the localized-map form before adding the
         // override (isLocalizedContent excludes a PM doc, which is also an object).
         if (!isLocalizedContent(localized)) localized = { [sourceLocale]: record.content }
@@ -1827,7 +1835,7 @@ export async function siteProjectToDocument(siteRoot, opts = {}) {
   // language count. Guarding this on `targetLocales.length` is what used to send
   // a bare doc from single-locale sites — see localizeContentDoc for why one
   // field with two shapes is a store that cannot validate its own declaration.
-  await localizeContentTree(pages, layoutSections, sourceLocale, targetLocales, translations, siteRoot, siteYml.i18n?.exclude)
+  await localizeContentTree(pages, layoutSections, sourceLocale, targetLocales, translations, siteRoot, { exclude: siteYml.i18n?.exclude, media: ctx.media })
 
   // ⭐ A link to a page is stored by the page's id where it has one (`page-refs.js`), so it
   // survives a rename in an editor, and a pull writes it back as the path a file shows.

@@ -10,7 +10,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { emitSyncPackages, readZip, siteContentDocumentToProject } from '../src/uwx/index.js'
+import { emitSyncPackages, readZip, siteContentDocumentToProject, updateBackendMap } from '../src/uwx/index.js'
 import { writtenRefs, siteFileKey } from '../src/uwx/located-media.js'
 import { computeHash } from '../src/i18n/hash.js'
 
@@ -189,5 +189,45 @@ describe('a translation\'s file', () => {
     expect(fr).toContain('"src":"/docs-media/fr/overlay.png"')
     expect(fr).toContain('"alt":"La superposition"')
     expect(JSON.stringify(content.en)).toContain('"src":"/docs-media/overlay.png"')
+  })
+})
+
+// ⛔ Until 2026-12-29 its path went as it is written, so that language's page showed a broken picture on a site published
+// with Uniweb, where a static build showed it.
+describe('a translation written whole names a file beside the page as the page does', () => {
+  const upload = { assetRewrite: { 'pages/about/team.svg': 'https://cdn.example/a1.svg' }, assetIds: { 'pages/about/team.svg': { id: 'a1', ext: 'svg' } } }
+  const FRENCH = '# Plus\n\n![Notre équipe](./team.svg)\n'
+  beforeEach(() => {
+    w('site.yml', ['name: Acme', 'foundation: "@acme/marketing"', 'index: home', 'languages: [en, fr]', ''].join('\n'))
+    w('pages/home/1-hero.md', '---\ntype: Hero\n---\n\n# Hi\n')
+    w('pages/about/page.yml', 'title: About\n')
+    w('pages/about/2-more.md', '---\ntype: Hero\n---\n\n# More\n\n![Our team](./team.svg)\n')
+    w('pages/about/team.svg', '<svg/>')
+    w('locales/freeform/fr/pages/about/more.md', FRENCH)
+  })
+  const imageIn = (doc) => JSON.stringify(doc).match(/"type":"image","attrs":(\{[^}]*\})/)?.[1]
+  const more = (doc) => doc.pages.find((p) => p.$id === 'about').page_sections[0]
+
+  it('⭐ both languages show the one picture, and a pull leaves both files as they are', async () => {
+    expect(keysOf(await emitSyncPackages(SITE))).toEqual(['pages/about/team.svg'])
+    const doc = sent(await emitSyncPackages(SITE, upload))
+    for (const locale of ['en', 'fr']) expect(JSON.parse(imageIn(more(doc).content[locale])), locale).toMatchObject({ src: 'https://cdn.example/a1.svg', assetId: 'a1' })
+    updateBackendMap(SITE, BACKEND, 'assets', { 'pages/about/team.svg': { id: 'a1', ext: 'svg' } })
+    // As the app leaves it when somebody edits the French.
+    const fr = more(doc).content.fr
+    fr.content.push({ type: 'paragraph', content: [{ type: 'text', text: 'Une phrase.' }] })
+    siteContentDocumentToProject({ document: doc, siteRoot: SITE, backend: BACKEND })
+    expect(readFileSync(join(SITE, 'locales/freeform/fr/pages/about/more.md'), 'utf8')).toBe(`${FRENCH}\nUne phrase.\n`)
+    expect(readFileSync(join(SITE, 'pages/about/2-more.md'), 'utf8')).toContain('![Our team](./team.svg)')
+  })
+
+  it('one of its own beside the page goes up too, and one that is nowhere is said, by the translation’s file', async () => {
+    w('locales/freeform/fr/pages/about/more.md', '# Plus\n\n![Notre équipe](./equipe.svg)\n')
+    const said = (await emitSyncPackages(SITE)).warnings.join('\n')
+    expect(said).toContain('local-media: ./equipe.svg (in locales/freeform/fr/pages/about/more.md) names no file — not uploaded')
+    w('pages/about/equipe.svg', '<svg id="fr"/>')
+    const pkg = await emitSyncPackages(SITE)
+    expect(keysOf(pkg)).toEqual(['pages/about/equipe.svg', 'pages/about/team.svg'])
+    expect(pkg.warnings.some((m) => m.includes('equipe'))).toBe(false)
   })
 })
