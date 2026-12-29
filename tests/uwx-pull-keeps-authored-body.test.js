@@ -122,3 +122,27 @@ describe('pull — a section with no body', () => {
     expect(text).toContain('A new paragraph.')
   })
 })
+
+// ⛔ Until 2026-12-29 a section's frontmatter was dumped whole whenever its file was written, so an edit made
+// in the app to one word of its text took every comment out of it, and gave its values another spelling.
+describe('pull — a section the app changed keeps its frontmatter as written', () => {
+  const FRONTMATTER = '---\n# Ask Ana first.\ntype: Hero\n\nlayout: "wide"   # or narrow\ntags: [a, b]\n---\n'
+  const PARAMS = { type: 'Hero', layout: 'wide', tags: ['a', 'b'] }
+  const written = (content, params) => {
+    DIR = mkdtempSync(join(tmpdir(), 'uwx-keeps-body-'))
+    const filePath = join(DIR, 'hero.md')
+    writeFileSync(filePath, `${FRONTMATTER}\n# Hi\n`)
+    writeSectionFile({ filePath, content: markdownToProseMirror(content), params })
+    return readFileSync(filePath, 'utf8')
+  }
+
+  it('⭐ an edit to its text changes its text', () => {
+    expect(written('# Hello', PARAMS)).toBe(`${FRONTMATTER}\n# Hello\n`)
+  })
+
+  it('⭐ an option changed, one added and one removed are the lines that change', () => {
+    expect(written('# Hi', { type: 'Hero', layout: 'narrow', theme: 'dark' })).toBe(
+      '---\n# Ask Ana first.\ntype: Hero\n\nlayout: "narrow"   # or narrow\ntheme: dark\n---\n\n# Hi\n'
+    )
+  })
+})

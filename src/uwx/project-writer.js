@@ -146,9 +146,9 @@ export function resolveSectionPath(siteRoot, siteContent, pageRoute, layoutArea,
 
 // Assemble a section file from frontmatter + a markdown body, matching
 // @uniweb/content-writer's serializeSection layout exactly so files written here
-// and there are byte-identical.
-function assembleSection(frontmatter, body) {
-  const fm = serializeFrontmatter(frontmatter)
+// and there are byte-identical. `yaml`, the frontmatter's own text where the file has one.
+function assembleSection(frontmatter, body, yaml = null) {
+  const fm = yaml?.trim() ? `---\n${yaml.trimEnd()}\n---` : serializeFrontmatter(frontmatter)
   if (fm && body) return `${fm}\n\n${body}\n`
   if (fm) return `${fm}\n`
   // A `---` at the top of a file opens its frontmatter: over a divider, an empty block says it is one.
@@ -198,7 +198,7 @@ export function writeSectionFile({ filePath, content, params, declaration, reser
   } catch {
     // new file
   }
-  const { frontmatter, body: existingBody } = parseFrontmatter(existing, filePath)
+  const { frontmatter, body: existingBody, yaml: written } = parseFrontmatter(existing, filePath)
   // ⭐ A FILE OF THE SAME BYTES AS ONE THIS FILE NAMES IS THAT FILE (`sameFile`, `asset-map.js::sameStoredFile`):
   // a backend keeps both as one asset, and the pull reads it back as the first path it knows, so the
   // file keeps its own. ⛔ Until 2026-11-06 a pull wrote that first path over the author's.
@@ -252,7 +252,10 @@ export function writeSectionFile({ filePath, content, params, declaration, reser
   // ⭐ A changed body is written block by block: what the change left keeps the author's text, and only
   // the blocks it changed take the writer's form (`body-splice.js`) — whole only when that cannot be said.
   const body = keepsBody ? authoredBody : (spliceBody(existingBody || '', content, { links }) ?? proseMirrorToMarkdown(links ? links.restore(content) : content))
-  return writeIfChanged(filePath, assembleSection(nextFrontmatter, body))
+  // ⭐ And its frontmatter is edited, as a config file and a record's are: its comments stay, and how it is
+  // written. ⛔ Until 2026-12-29 it was dumped whole, so any edit made in the app, one to the text alone
+  // included, took every comment out of it.
+  return writeIfChanged(filePath, assembleSection(nextFrontmatter, body, written && editYamlText(written, frontmatter, nextFrontmatter, YAML_DUMP_OPTS)))
 }
 
 
