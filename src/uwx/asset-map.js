@@ -89,10 +89,10 @@ export function servedFingerprint(url) {
  * @param {Record<string, { id: string, ext: string }>} map - readAssetMap()
  * @returns {{ restored: number, unknown: number }}
  */
-export function restoreAssetRefs(document, map) {
+export function restoreAssetRefs(document, map, { usable = () => true } = {}) {
   const byId = new Map()
   for (const [ref, v] of Object.entries(map || {})) {
-    if (v?.id && !byId.has(v.id)) byId.set(v.id, ref)
+    if (v?.id && !byId.has(v.id) && usable(ref)) byId.set(v.id, ref)
   }
   const stats = { restored: 0, unknown: 0 }
   if (!byId.size) return stats
@@ -120,11 +120,12 @@ export function restoreAssetRefs(document, map) {
   // ⭐ BARE STRINGS — a reference with no object to carry identity beside it
   // (`info.preview`, `info.favicon`, `seo.image`, a section param). The stored value
   // is the serve URL alone, so it is recognized by the fingerprint the push recorded
-  // for it (`servedFingerprint`). A string the map has no fingerprint for stays as
-  // the URL that works — the same rule as an unknown id above.
+  // for it (`servedFingerprint`), whichever of the asset's paths it is recorded with. A
+  // string the map has no fingerprint for stays as the URL that works — the same rule as
+  // an unknown id above.
   const byServed = new Map()
-  for (const [ref, v] of Object.entries(map || {})) {
-    if (v?.served && !byServed.has(v.served)) byServed.set(v.served, ref)
+  for (const v of Object.values(map || {})) {
+    if (v?.served && byId.has(v.id) && !byServed.has(v.served)) byServed.set(v.served, byId.get(v.id))
   }
   if (byServed.size) {
     const restore = (v) => {

@@ -267,6 +267,20 @@ describe("recordsToProject — the author's asset paths come back", () => {
   it('CONTROL — an address this project never pushed stays the address that works', () => {
     expect(pulled('/serve/B2/base.png')).toBe('/serve/B2/base.png')
   })
+
+  // ⛔ Until 2026-12-29 the file said `pages/2-about/team.png`, which names nothing from a record's file.
+  it('⛔ a picture this copy has only beside a page keeps the address that works', () => {
+    updateBackendMap(dir, BACKEND, 'assets', { 'pages/2-about/team.png': { id: 'T1', ext: 'png', served: servedFingerprint('/serve/T1/base.png') } })
+    expect(pulled('/serve/T1/base.png')).toBe('/serve/T1/base.png')
+  })
+
+  it('…and one it has in `public/` too is named there', () => {
+    updateBackendMap(dir, BACKEND, 'assets', {
+      'pages/2-about/team.png': { id: 'T1', ext: 'png', served: servedFingerprint('/serve/T1/base.png') },
+      '/team.png': { id: 'T1', ext: 'png' },
+    })
+    expect(pulled('/serve/T1/base.png')).toBe('/team.png')
+  })
 })
 
 describe('recordsToProject — prosemirror content field (B)', () => {

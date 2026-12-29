@@ -846,7 +846,11 @@ export function recordsToProject({ folderDoc, recordDocs = [], siteRoot, opts = 
   // comes back that way; rendered as is, a pull rewrites the author's file to a
   // backend route. Asset ids and fingerprints are per backend, so a projection tied
   // to none restores nothing. Missing here until 2026-09-23.
-  restoreAssetRefs(recordDocs, backendState.assets || {})
+  // ⭐ A record names a file of the site's by its place in `public/`, so one this copy has beside a page alone
+  // keeps the address the site serves it at, as one it doesn't have does. ⛔ Until 2026-12-29 the record's file
+  // was given the page's path, `pages/about/team.svg`, which names nothing from there: a static build showed no
+  // picture, and once the page no longer showed it, neither did the site after the next push of the record.
+  restoreAssetRefs(recordDocs, backendState.assets || {}, { usable: (ref) => ref.startsWith('/') })
   // This backend's record map, inverted: its uuid → the record's own id.
   const recordMap = backendState.records || {}
   const ownIdByTheirs = new Map(Object.entries(recordMap).map(([ownId, theirs]) => [theirs, ownId]))
