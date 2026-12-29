@@ -1247,7 +1247,9 @@ export function pageDirName(record, sourceLocale) {
 // accumulates the slug-path route (for the free-form translation path; matches the
 // producer's slugPath, normalizeRouteForPath strips any leading slash on both).
 function writePagesTree(pages, pagesDir, sourceLocale, report, ctx, routePrefix = '', list = null, canonParent = '/', levelMode = 'sections') {
-  let leftAlone = false
+  // A route the files give two pages for, and the pages the app has here and the files do not.
+  let twice = false
+  const notHere = new Set()
   // What a strict `pages:` list keeps out of the menus stays the list's to say.
   const plan = strictListPlan({ pages, list, ctx, routePrefix, levelMode, sourceLocale, homepage: routePrefix ? null : ctx.homepage })
   for (const record of pages || []) {
@@ -1269,7 +1271,8 @@ function writePagesTree(pages, pagesDir, sourceLocale, report, ctx, routePrefix 
       // A mount's are named page by page, each with its own items, so a pull can say which the app changed.
       if (place.kind === 'mounted') report.mountedPages?.push(...subtreePages(record, route, sourceLocale))
       else report.held?.push({ route, uuids: subtreeUuids(record), what: place.kind === 'twice' ? ['two pages on one route'] : place.what })
-      leftAlone = true
+      if (place.kind === 'twice') twice = true
+      if (place.kind === 'cannot') notHere.add(record)
       continue
     }
     // The route the build gives the page (`buildRouteOf`, the push's rule): an index page takes its
@@ -1297,7 +1300,7 @@ function writePagesTree(pages, pagesDir, sourceLocale, report, ctx, routePrefix 
     const pageContext = { route: canon, id: record.stable_id }
 
     if (place.kind === 'md') {
-      if (!writeMdPage({ record, place, route, ctx, report, pageContext, sourceLocale, listHides })) leftAlone = true
+      if (!writeMdPage({ record, place, route, ctx, report, pageContext, sourceLocale, listHides }) && !existsSync(place.file)) notHere.add(record)
       continue
     }
     const pageDir = place.dir
@@ -1370,15 +1373,24 @@ function writePagesTree(pages, pagesDir, sourceLocale, report, ctx, routePrefix 
     // Its children are read in the mode the build reads its folder in now, its config just written.
     writePagesTree(record.$children || [], pageDir, sourceLocale, report, ctx, route, parentOrderList(ymlPath), canon, folderModeOf(pageDir, levelMode))
   }
-  // A level holding a page left alone keeps the order its files give: reconciling it would write an
-  // `order:` into a page folder that does not exist, or rewrite a `pages:` list the author keeps. A page
-  // the app shows still joins a strict list, which would otherwise keep it out of the menus.
-  if (leftAlone) {
+  // ⭐ A LEVEL IS IN THE APP'S ORDER WHATEVER OF ITS PAGES A PULL LEAVES ALONE. Where a page sits among the
+  // others is the site's to say, a mounted folder's too, and it is said in the site's own files; a page the
+  // files do not have here has no place in it. ⛔ Until 2026-12-28 one page left alone kept the whole level in
+  // the order its files gave, so on a site with a mount the pull cannot write into, an order set in the app
+  // never came back, and the next push undid it.
+  //
+  // Two levels still keep theirs: one with two pages for a route, which no order can tell apart, and a strict
+  // list with a page of the app's its files do not have, which it would have to name. A page the app shows
+  // joins such a list, which would otherwise keep it out of the menus.
+  if (twice || (plan && notHere.size)) {
     if (plan?.joins.length) list.write([...list.pages, ...plan.joins])
   } else if (plan?.fallback) list.write(['...', ...plan.all])
   else if (plan) {
     if (plan.changed) list.write(plan.names)
-  } else reconcileLevelOrder({ pages, pagesDir, sourceLocale, list, homepage: routePrefix ? null : ctx.homepage, ctx, levelMode })
+  } else {
+    const here = (pages || []).filter((record) => !notHere.has(record))
+    reconcileLevelOrder({ pages: here, pagesDir, sourceLocale, list, homepage: routePrefix ? null : ctx.homepage, ctx, levelMode })
+  }
 }
 
 // The items of a page and everything below it — its own, its sections', its pages' — by `$uuid`.
@@ -1639,7 +1651,7 @@ function strictListPlan({ pages, list, ctx, routePrefix, levelMode, sourceLocale
   const level = pages.map((record) => {
     const slug = unwrapLocalized(record.slug, sourceLocale)
     const place = ctx.files?.page(routePrefix ? `${routePrefix}/${slug}` : slug)
-    const found = place?.kind === 'md' || place?.kind === 'folder' ? place : null
+    const found = place?.kind === 'md' || place?.kind === 'folder' || place?.config ? place : null
     // The name the list knows it by: a parametric page's is its directory's, `[slug]`.
     const name = pageDirName(record, sourceLocale)
     // ⭐ A page the list leaves out that the site shows, on a site no push has sent the list's hiding
@@ -1671,11 +1683,12 @@ function strictListPlan({ pages, list, ctx, routePrefix, levelMode, sourceLocale
 // Whether the files give these pages, which a strict list leaves out, in this order: the `.md` pages
 // first, by file name (`folderModeChildren`), then the folders by `order:`, number and name (`orderFolders`).
 function inFilesOrder(run) {
-  const entry = ({ found }) => (found.kind === 'md' ? basename(found.file) : found.mount ? found.mount.segment : basename(found.dir))
+  const entry = ({ found }) =>
+    found.kind === 'md' ? basename(found.file) : found.mount ? found.mount.segment : found.kind === 'mounted' ? found.segment : basename(found.dir)
   const orderOf = ({ found }) => {
     const config = found.mount
       ? mountRouteConfig(found.mount).read()
-      : readAuthoredYaml(join(found.dir, 'page.yml')) ?? readAuthoredYaml(join(found.dir, 'folder.yml'))
+      : found.config ?? readAuthoredYaml(join(found.dir, 'page.yml')) ?? readAuthoredYaml(join(found.dir, 'folder.yml'))
     return typeof config?.order === 'number' ? config.order : undefined
   }
   const md = run.filter((p) => p.found.kind === 'md').sort((a, b) => compareFilenames(entry(a), entry(b)))
@@ -1710,6 +1723,8 @@ function reconcileLevelOrder({ pages, pagesDir, sourceLocale, list, homepage = n
       const config = mountRouteConfig(place.mount)
       return { md: false, dirName: place.mount.segment, name: place.mount.segment, readOrder: () => config.read().order, writeOrder: (n) => config.write({ order: n }) }
     }
+    // A read-only mount's says its order, and takes none: the level's list says it (`listed`, below).
+    if (place?.kind === 'mounted') return { md: false, dirName: place.segment, name: place.segment, readOrder: () => place.config?.order, writeOrder: null }
     const dirName = place?.kind === 'folder' ? basename(place.dir) : pageDirName(r, sourceLocale)
     const yml = join(pagesDir, dirName, ctx?.forms?.get(r) === 'pages' ? 'folder.yml' : 'page.yml')
     return { md: false, dirName, name: parseNumericPrefix(dirName).name, readOrder: () => readAuthoredYaml(yml)?.order, writeOrder: (n) => writeMergedYaml(yml, { order: n }, ['order']) }
@@ -1723,12 +1738,13 @@ function reconcileLevelOrder({ pages, pagesDir, sourceLocale, list, homepage = n
   const ordered = orderFolders(folders, list?.pages).map((f) => f.dirName)
   if (ordered.join('\n') === level.map((l) => l.dirName).join('\n')) return
   const parsed = Array.isArray(list?.pages) ? parseWildcardArray(list.pages) : null
-  if (parsed && parsed.mode !== 'all') {
+  const listed = (parsed && parsed.mode !== 'all') || level.some(({ writeOrder }) => !writeOrder)
+  if (listed) {
     const names = folders.map((f) => f.name)
     // A root list's first entry is the homepage; when the backend's order does not open with it, the
     // list opens with `...`, and `index:` names it (`siteContentDocumentToProject`).
     if (homepage && names[0] !== homepage) list.write(['...', ...names])
-    else list.write(parsed.mode === 'strict' ? names : [...names, '...'])
+    else list.write(parsed?.mode === 'strict' ? names : [...names, '...'])
     return
   }
   // The unnumbered tail: the longest run at the end in filename order, none of it numbered.

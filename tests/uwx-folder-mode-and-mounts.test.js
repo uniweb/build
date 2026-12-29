@@ -356,6 +356,37 @@ describe('a pull leaves a mount\'s pages alone, and writes a folder of `.md` pag
     expect(existsSync(join(siteDir(), 'pages/docs/intro'))).toBe(false)
   })
 
+  // ⭐ WHERE THE MOUNT'S OWN PAGE SITS AMONG THE SITE'S IS THE SITE'S TO SAY, in its `pages:` list. ⛔ Until
+  // 2026-12-28 one page a pull leaves alone kept the whole level in the order its files gave: an order set
+  // in the app never came back, and the next push undid it.
+  it.each([
+    ['no list', 'index: home\n'],
+    ['a list with a rest', 'index: home\npages: [home, ...]\n'],
+    ['a strict list', 'index: home\npages: [home, about, docs]\n'],
+  ])('⭐ the order the app gave the pages comes back around it, whichever is first: %s', async (_, order) => {
+    const top = (doc) => doc.pages.map((p) => p.$id)
+    for (const moved of ['docs', 'about']) {
+      docsSite()
+      site(`${order}paths:\n  pages/docs: ../docs-repo\n`)
+      for (const id of ['home', 'about']) {
+        w(`site/pages/${id}/page.yml`, `title: ${id}\n`)
+        w(`site/pages/${id}/hero.md`, '# Hi\n')
+      }
+      const before = snapshot()
+      const doc = await siteProjectToDocument(siteDir())
+      const was = top(doc)
+      const others = was.filter((id) => id !== moved)
+      // Two others change places, with the one moved between them.
+      doc.pages.sort((a, b) => [others[1], moved, others[0]].indexOf(a.$id) - [others[1], moved, others[0]].indexOf(b.$id))
+      expect(top(doc)).not.toEqual(was)
+      siteContentDocumentToProject({ document: doc, siteRoot: siteDir(), prune: true })
+
+      const after = snapshot()
+      expect(Object.keys(after).filter((f) => after[f] !== before[f])).toEqual(['site/site.yml'])
+      expect(top(await siteProjectToDocument(siteDir()))).toEqual(top(doc))
+    }
+  })
+
   it('a document without the mounted route does not prune its local folder', async () => {
     docsSite()
     const doc = await siteProjectToDocument(siteDir())

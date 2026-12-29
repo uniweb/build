@@ -91,7 +91,8 @@ const isDirectory = (p) => {
  * - `{ kind: 'folder', dir, mount }`: a writable mount's own route — its sections in `dir`, the stub
  *   when there is one, else the mounted folder; its pages in `mount.dir`, walked in `mount.childMode`;
  *   its config layered from `mount.stub` over `mount.mounted`, each `folderConfigOf` with its folder;
- * - `{ kind: 'mounted', segment }`: a route under a read-only mount, left alone;
+ * - `{ kind: 'mounted', segment }`: a route under a read-only mount, left alone; its own route, which is
+ *   one of the site's pages in the order of the others, with its `config`, layered the same way;
  * - `{ kind: 'twice', dir, file }`: a route the files give two pages for, left alone.
  *
  * @param {object|null} siteYml - the parsed `site.yml`
@@ -122,6 +123,7 @@ export function sitePageFiles(siteYml, pagesDir, { seen = null, siteRoot = null,
     const dir = resolve(siteRoot, folder)
     writableMounts.set(segment, existsSync(dir) ? realpathSync(dir) : dir)
   }
+  const readOnly = declared.filter(([segment, folder]) => !writableMounts.has(segment) && siteRoot && typeof folder === 'string' && folder)
   const places = new Map()
   const modes = new Map()
   const put = (route, place) => {
@@ -173,6 +175,15 @@ export function sitePageFiles(siteYml, pagesDir, { seen = null, siteRoot = null,
     walk(mountDir, `${segment}/`, childMode, childMode)
   }
 
+  // A read-only mount's own route: where the site puts it among its pages is the site's to say.
+  const mountedRoutes = new Map()
+  for (const [segment, folder] of readOnly) {
+    const stubDir = join(pagesDir, segment)
+    const stub = isDirectory(stubDir) ? folderConfigOf(stubDir, rootMode) : null
+    const { dirConfig } = layerMountedFolder(segment, stub, folderConfigOf(resolve(siteRoot, folder), 'pages'), rootMode)
+    mountedRoutes.set(segment, { kind: 'mounted', segment, config: dirConfig })
+  }
+
   // Each folder holding a page a prune must not take, and each one above it, up to the pages directory
   // or the mounted folder it is in: removing any of them would remove that page with it. Those are the
   // pages a pull leaves alone, and an `.md` page this copy never saw the backend hold — ⛔ a push before
@@ -194,7 +205,7 @@ export function sitePageFiles(siteYml, pagesDir, { seen = null, siteRoot = null,
   return {
     page: (route) => {
       const segment = String(route).split('/')[0]
-      if (mounted.has(segment) && !writableMounts.has(segment)) return { kind: 'mounted', segment }
+      if (mounted.has(segment) && !writableMounts.has(segment)) return mountedRoutes.get(String(route)) ?? { kind: 'mounted', segment }
       return places.get(route) ?? null
     },
     levelMode: (dir) => modes.get(dir),
