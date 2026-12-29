@@ -192,6 +192,9 @@ export {
   describeMoves,
   describeStalePlaces,
 } from './site-diff.js'
+// The pages and sections a developer renamed or moved in the files, told by what they say: a push sends each as
+// the one it is (`moved-units.js`).
+export { movedUnits } from './moved-units.js'
 // What a pull held, and what a push leaves out of it (`held-units.js`).
 export { heldUnitsOf, leaveHeldOut } from './held-units.js'
 // What a backend that cleans rich text at write removed from a push, read against what was sent.

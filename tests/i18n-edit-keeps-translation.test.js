@@ -613,6 +613,18 @@ describe('a project on disk', () => {
       expect(Object.keys(documentRows(document, 'en', (record) => record === team))).toEqual(['/about:team'])
     })
 
+    it('⭐ reads each section by its place in another document that holds it, wherever it is in this one', () => {
+      const [ours, theirs] = [site(), site()]
+      const about = (document) => document.pages[0].$children[0]
+      for (const document of [ours, theirs]) about(document).page_sections[0].$uuid = 'TEAM'
+      about(ours).slug = { en: 'who-we-are' }
+      expect(documentRows(theirs, 'en', undefined, ours)).toMatchObject({ '/who-we-are:team': ['Team words', 'More words'], '/:hero': ['Home words'] })
+      expect(documentRows(theirs, 'en', undefined, ours)['/about:team']).toBeUndefined()
+      // A place of ours is our section's: another the site has there is not read for it.
+      theirs.pages.push({ $id: 'who-we-are', slug: { en: 'who-we-are' }, page_sections: [{ $uuid: 'THEIRS', stable_id: 'team', content: { en: doc('Someone else’s') } }] })
+      expect(documentRows(theirs, 'en', undefined, ours)['/who-we-are:team']).toEqual(['Team words', 'More words'])
+    })
+
     it('a place it names is where a pull writes an override: the same keys', () => {
       const document = site()
       const places = Object.keys(documentRows(document))

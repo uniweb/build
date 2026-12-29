@@ -282,17 +282,30 @@ async function localizeContentTree(pages, layoutSections, sourceLocale, targetLo
  * @param {object} doc
  * @param {string} [sourceLocale]
  * @param {(record: object) => boolean} [only] - the sections to read
+ * @param {object} [like] - a document that holds the same sections by `$uuid`: each is read by the place it has
+ *   there. ⛔ Until 2026-12-29 a page renamed on one side only, in the files or in the app, had its rows at one
+ *   route here and another there, so an edited one lost its translation.
  * @returns {{ [place: string]: string[] }}
  */
-export function documentRows(doc, sourceLocale = documentSourceLocale(doc), only = () => true) {
+export function documentRows(doc, sourceLocale = documentSourceLocale(doc), only = () => true, like = null) {
   const rows = {}
-  const add = (record, route) => {
-    if (!only(record)) return
+  const places = new Map()
+  if (like) eachSectionPlace(like, sourceLocale, (record, place) => record.$uuid && places.set(record.$uuid, place))
+  const placed = new Set(places.values())
+  eachSectionPlace(doc, sourceLocale, (record, here) => {
+    const place = places.get(record.$uuid) ?? here
+    if (!only(record) || (placed.has(place) && !places.has(record.$uuid))) return
     const source = isLocalizedContent(record.content) ? record.content[sourceLocale] : record.content
     if (!isProseMirrorDoc(source)) return
     const texts = blockElements(source).map((element) => elementText(element)).filter(Boolean)
-    if (texts.length) rows[contextKey(translationContext({ stableId: record.stable_id || record.$id }, route))] = texts
-  }
+    if (texts.length) rows[place] = texts
+  })
+  return rows
+}
+
+// Each section of a document, with the place its translations apply.
+function eachSectionPlace(doc, sourceLocale, cb) {
+  const add = (record, route) => cb(record, contextKey(translationContext({ stableId: record.stable_id || record.$id }, route)))
   const visitSections = (sections, route) => {
     for (const s of sections || []) {
       add(s, route)
@@ -308,7 +321,6 @@ export function documentRows(doc, sourceLocale = documentSourceLocale(doc), only
   }
   visitPages(doc?.pages, '/')
   for (const s of doc?.layout_sections || []) add(s, layoutAreaRoute(s.layout_name, s.area || s.stable_id))
-  return rows
 }
 
 // ⭐ A page's title, label, description and keywords are resolved in the page's context, as the
