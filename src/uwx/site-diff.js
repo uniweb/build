@@ -584,21 +584,24 @@ export function describeStalePlaces(places, { ours, theirs, uuids }, { label = (
   for (const clash of Array.isArray(places) ? places : []) {
     const items = Array.isArray(clash?.items) ? clash.items : []
     const [first] = items
-    if (clash?.why === 'order') lines.push(`You and someone else both rearranged ${what(listAt(clash))}.`)
-    else if (clash?.why === 'cycle' && items.length) lines.push(`${both(items)} were each put under the other.`)
+    if (clash?.why === 'order') {
+      // Said without saying who: a page that came with a teammate's commit is refused where the site has it
+      // elsewhere, and then nobody here moved anything. The diff's own lines tell whose each move is.
+      const list = what(listAt(clash))
+      lines.push(`${list[0].toUpperCase()}${list.slice(1)} are in one order on the site, and in another in your files.`)
+    } else if (clash?.why === 'cycle' && items.length) lines.push(`${both(items)} were each put under the other.`)
     else if (clash?.why === 'moved' && first) {
       lines.push(
         inOurs.has(first)
           ? `${name(first)} was put in two places: ${place(listAt(clash))} on the site, and ${place(ourPlace.get(first))} in your files.`
           : `${name(first)} is no longer in your files, and someone else has put it ${place(listAt(clash))}.`
       )
-    } else if (clash?.why === 'deleted' && first) {
-      const [were, sit] = items.length === 1 ? ['was', 'sits'] : ['were', 'sit']
-      lines.push(
-        inOurs.has(clash.parent)
-          ? `${both(items)} ${sit} under ${name(clash.parent)} in your files, and someone else has removed ${name(clash.parent)}.`
-          : `${both(items)} ${were} put under ${name(clash.parent)} on the site, and ${name(clash.parent)} is no longer in your files.`
-      )
+    } else if (clash?.why === 'deleted') {
+      // `items` leaves out what the push creates, which has no `$uuid` yet: with nothing else there, it is empty.
+      const [were, sit] = items.length > 1 ? ['were', 'sit'] : ['was', 'sits']
+      const gone = name(clash.parent)
+      if (inOurs.has(clash.parent)) lines.push(`${first ? both(items) : 'Something new'} ${sit} under ${gone} in your files, and someone else has removed ${gone}.`)
+      else if (first) lines.push(`${both(items)} ${were} put under ${gone} on the site, and ${gone} is no longer in your files.`)
     }
   }
   return lines

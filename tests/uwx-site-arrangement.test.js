@@ -167,13 +167,13 @@ describe('describeStalePlaces — a refusal over where something sits, as a pers
   const say = (places, ours = start(), theirs = contactUnderAbout()) =>
     describeStalePlaces(places, { ours, theirs, uuids: collectUnitUuids(start()) }, { label: (path) => path.replace('pages/', '') })
 
-  it('a list both rearranged: the pages, a page’s own, its sections, the layout’s', () => {
+  it('⭐ a list in two orders, whoever rearranged it: the pages, a page’s own, its sections, the layout’s', () => {
     const order = (section, parent) => ({ why: 'order', section, parent, items: [] })
     expect(say([order('pages', null), order('pages', 'p-about'), order('page_sections', 'p-home'), order('layout_sections', null)])).toEqual([
-      'You and someone else both rearranged the top-level pages.',
-      'You and someone else both rearranged the pages under pages/about.',
-      'You and someone else both rearranged the sections of pages/home.',
-      'You and someone else both rearranged the layout sections.',
+      'The top-level pages are in one order on the site, and in another in your files.',
+      'The pages under pages/about are in one order on the site, and in another in your files.',
+      'The sections of pages/home are in one order on the site, and in another in your files.',
+      'The layout sections are in one order on the site, and in another in your files.',
     ])
   })
 
@@ -187,6 +187,11 @@ describe('describeStalePlaces — a refusal over where something sits, as a pers
     const gone = { why: 'deleted', section: 'pages', parent: 'p-press', items: ['p-contact'] }
     expect(say([gone])).toEqual(['pages/contact sits under pages/press in your files, and someone else has removed pages/press.'])
     expect(say([gone], after(({ pages }) => { pages.pop() }))).toEqual(['pages/contact was put under pages/press on the site, and pages/press is no longer in your files.'])
+  })
+
+  it('⭐ what is new on a page that is gone, which has no `$uuid` for the refusal to name it by', () => {
+    const gone = { why: 'deleted', section: 'page_sections', parent: 'p-press', items: [] }
+    expect(say([gone])).toEqual(['Something new sits under pages/press in your files, and someone else has removed pages/press.'])
   })
 
   it('says nothing of what it cannot read', () => {
