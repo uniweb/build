@@ -15,18 +15,14 @@
 // nesting live in `page.yml::sections:` (the nested-array form); NO backend uuid
 // is written into `page.yml` or the `.md` files. The stableId is user-facing (URL
 // hash targets) and must survive round trips, so it is the filename and the
-// primary match key. The backend's per-item uuids are kept in a gitignored
-// `.uniweb/pull-index.json` (a `uuid → relative path` map) — see readPullIndex.
+// primary match key. The backend's per-item uuids are in `sync.json`, by the path
+// the files had each item at (`items`).
 //
 // Reconcile (opt-in `prune`): write the incoming set, then DELETE files/dirs that
-// no longer correspond to any incoming item (git-pull-like). Matching is by
-// stableId, with the `.uniweb/` uuid index as the rename anchor: when an item's
-// uuid now sits at a DIFFERENT path than the index recorded, its file
-// (`<stableId>.md`) or directory is RENAMED in place — a git-mv-style move — so an
-// app-side rename is minimal churn, not a delete + recreate. The index is a
-// disposable optimization: without it, pull falls back to stableId matching plus
-// git's own content-based rename detection. Content-similarity matching (for items
-// with no uuid) is a later fallback.
+// no longer correspond to any incoming item (git-pull-like). Before anything is
+// written, what the app moved is moved: a page's directory (`page-moves.js`), and a
+// section's file (`moveSectionFile`), each known by its uuid. An item with none is
+// matched by its name alone.
 //
 // Localized fields (`name`, `description`) are wired as `{ <locale>: value }`;
 // we unwrap to the source locale for the file surface (other locales stay in
@@ -38,8 +34,8 @@ import { isAuthoredPreview } from './authored-preview.js'
 import { join, relative, extname, basename, dirname, parse, sep } from 'node:path'
 import { restoreAssetRefs, sameStoredFile, keepAuthoredRefs } from './asset-map.js'
 import { mapPageRefs, pageRefIndex, pageRefPages, writtenPageRef } from './page-refs.js'
-import { siteFileKeys, siteTree, writtenRefs } from './located-media.js'
-import { readBackendState, updateBackendState } from './sync-store.js'
+import { assetsWhereTheyAre, keepShownFiles, siteFileKeys, siteTree, writtenRefs } from './located-media.js'
+import { readBackendState, setBackendMap, updateBackendState } from './sync-store.js'
 import { servicesFromDocument, heldServices } from './services-request.js'
 import { liftBlueprint, writePulledBlueprint } from './blueprint.js'
 import { ownSchemaNames } from './self-scope.js'
@@ -66,7 +62,8 @@ import { unwrapLocalized, unwrapLocalizedList } from './backfill.js'
 import { LOCALIZED_FIELD_ASSUMPTION } from './localize.js'
 import { documentLanguages, documentSourceLocale } from './source-locale.js'
 import { siteContentDirs } from './site-dirs.js'
-import { sitePageFiles, mdPageCannotHold, mdPageImpliedTitle, folderModeOf } from './page-files.js'
+import { sitePageFiles, mdPageCannotHold, mdPageImpliedTitle, folderModeOf, pageDirName } from './page-files.js'
+import { followPageMoves, pageUnits, routeOfUnit } from './page-moves.js'
 import { ATOMIC_PAGE_KEYS, isAtomicPageKey } from '../site/page-settings.js'
 import { isSectionKey } from '@uniweb/schemas/section'
 import { layoutAreaRoute, readLayoutFolderSync, DEFAULT_LAYOUT } from '../site/layout-folder.js'
@@ -75,54 +72,30 @@ import { orderFolders, rootOrderConfig, parseNumericPrefix, parseWildcardArray, 
 import { normalizeHideIn } from '../site/nav-visibility.js'
 import { parseFrontmatter } from '../utils/frontmatter.js'
 
-// The pull-side identity index: a per-clone, GITIGNORED `uuid → relative path`
-// map under `.uniweb/`, the home for the backend's per-item identity so that
-// authored files (`page.yml`, section `.md`) stay clean. It exists ONLY to anchor
-// rename detection on the next pull (a uuid that now sits at a different path was
-// moved/renamed → relocate it in place rather than delete + recreate). It is a
-// disposable optimization: delete it and the next pull simply falls back to
-// stableId matching (+ git's own rename detection), so it never blocks anything.
-const PULL_INDEX_RELPATH = join('.uniweb', 'pull-index.json')
-
-function readPullIndex(siteRoot) {
-  try {
-    const o = JSON.parse(readFileSync(join(siteRoot, PULL_INDEX_RELPATH), 'utf8'))
-    return o && o.items && typeof o.items === 'object' ? o.items : {}
-  } catch {
-    return {} // missing / unreadable → no anchors, fall back to stableId matching
-  }
-}
-
-function writePullIndex(siteRoot, items) {
-  writeIfChanged(join(siteRoot, PULL_INDEX_RELPATH), JSON.stringify({ version: 1, items }, null, 2) + '\n')
-}
-
-// Rename `<from>` to `<to>` in place when both differ, the source exists, and the
-// target is free (a collision falls back to write-new + prune-old). Records the
-// move so callers can report it.
-function renameInPlace(from, to, report) {
-  if (from === to || !existsSync(from) || existsSync(to)) return false
+// ⭐ A SECTION THE APP PUT ELSEWHERE TAKES ITS FILE: another page's, or another place in the layout, whose files
+// are placed by how many sections an area has. Where the files keep it is what the sync state says of it
+// (`ctx.sectionUnits`). One whose place is taken is written new, and its old file pruned; and a file this pull
+// has written into is another section's by now.
+function moveSectionFile(ctx, uuid, to) {
+  const from = uuid ? sectionFileOf(ctx, uuid) : null
+  if (!from || from === to || ctx.written.has(from) || existsSync(to)) return
+  mkdirSync(dirname(to), { recursive: true })
   renameSync(from, to)
-  report.renamed.push({ from, to })
-  return true
+  ctx.report.renamed.push({ from, to })
 }
 
-// Place the item identified by `uuid` at `targetAbs`: if the index recorded it at
-// a different path, relocate it there first (git-mv-style), then record its new
-// path in the fresh index. No-op without a ctx (standalone callers / no uuid).
-//
-// ⛔ Only a file to a file, and a folder to a folder: a page moved between a folder-mode `.md` file and
-// a page folder changes its form, so it is written new where it lands and its old form pruned. Until
-// 2026-11-04 the `.md` file was renamed to the page folder's path, and the pull stopped on it (ENOTDIR).
-function placeByUuid(ctx, uuid, targetAbs, { folder = false } = {}) {
-  if (!ctx || !uuid) return
-  const oldRel = ctx.oldIndex[uuid]
-  const from = oldRel ? join(ctx.siteRoot, oldRel) : null
-  if (from && existsSync(from)) {
-    if (statSync(from).isDirectory() === folder) renameInPlace(from, targetAbs, ctx.report)
-    else if (from !== targetAbs) ctx.formerly?.add(from) // its old form, for the prune to take
+// The file a section was in as this copy last synced it, where the files have it now, or null. An `.md` page's
+// is the page's.
+function sectionFileOf(ctx, uuid) {
+  const unit = ctx?.sectionUnits?.get(uuid)
+  if (!unit) return null
+  if (unit.startsWith('layout/')) {
+    const file = layoutUnitFile(ctx.layoutDir, unit.slice('layout/'.length))
+    return existsSync(file) ? file : null
   }
-  ctx.newIndex[uuid] = relative(ctx.siteRoot, targetAbs)
+  const place = ctx.files?.page(routeOfUnit(dirname(unit)))
+  const name = basename(unit, '.md')
+  return place?.kind === 'folder' ? existingSectionFile(place.dir, name, name, { child: true }) : null
 }
 
 // info field → site.yml key. The backend field names mirror the file keys, so
@@ -644,8 +617,8 @@ export function sectionFileBases(pageSections) {
  * @param {object} params
  * @param {string} params.pageDir
  * @param {object[]} params.pageSections - the page's section `$`-records
- * @param {object} [params.ctx] - projection context `{ siteRoot, oldIndex,
- *        newIndex, report }`; enables uuid-anchored relocation + index recording.
+ * @param {object} [params.ctx] - the projection's context: with it, a section the app put on
+ *        this page brings its file
  * @returns {{ sections: Array, written: string[] }}
  */
 export function pageSectionsToFiles({ pageDir, pageSections, ctx, pageContext }) {
@@ -667,9 +640,7 @@ export function pageSectionsToFiles({ pageDir, pageSections, ctx, pageContext })
       // The file the author keeps it in, else a new `<fileBase>.md` (`existingSectionFile`).
       const filePath = existingSectionFile(pageDir, fileBase, stableId, { child: !top }) || join(pageDir, `${fileBase}.md`)
       if (top) files.push(basename(filePath))
-      // If this uuid's section moved (an app-side stableId rename), relocate its
-      // `.md` in place before writing; then record its current path in the index.
-      placeByUuid(ctx, record.$uuid, filePath)
+      moveSectionFile(ctx, record.$uuid, filePath)
       // The free-form translation path for this section (locale-independent); a
       // target-locale free-form body is written under locales/freeform/{locale}/here.
       const freeformRelPath = pageContext
@@ -693,6 +664,7 @@ export function pageSectionsToFiles({ pageDir, pageSections, ctx, pageContext })
         fileLinks: ctx?.fileLinks ?? null,
       })
       written.push(filePath)
+      ctx?.written?.add(filePath)
       if (!top) childFiles.push(basename(filePath))
       const children = Array.isArray(record.$children) ? record.$children : []
       if (children.length > 0) nested = true
@@ -1024,7 +996,7 @@ function pruneOrphanPageFiles(levelDir, keep, report, routePrefix, ctx) {
   for (const { file, name } of folderModePageFiles(entries).files) {
     if (keep.has(file) || ctx?.kept?.has(join(levelDir, file))) continue
     const route = routePrefix ? `${routePrefix}/${name}` : name
-    // A page the app moved out of this level as a page folder is its old form, seen or not (`placeByUuid`).
+    // A page the app moved out of this level as a page folder is its old form, seen or not (`leaveOldForm`).
     if (!ctx?.seen?.has(route) && !ctx?.formerly?.has(join(levelDir, file))) continue
     const p = join(levelDir, file)
     if (!statSync(p).isFile()) continue
@@ -1059,16 +1031,13 @@ function pruneOrphanPageDirs(pagesDir, keepDirs, report, holds = () => false, on
   }
 }
 
-// Project the pages tree. TWO PASSES so a section (or page) moved across pages or
-// levels is a relocation, not a delete + recreate: pass 1 writes + relocates the
-// WHOLE tree (no deletes), pass 2 prunes orphans. If pruning ran inline per page,
-// page A's prune would delete a section's file before page B (its new home) got
-// to relocate it by uuid — making every cross-page move churn. Deferring prune to
-// after the whole tree is relocated keeps the old file alive until its new owner
-// claims it (renameInPlace), so pass 2 then sees no orphan.
+// Project the pages tree, whose directories are where the site has each page by now
+// (`page-moves.js`). TWO PASSES so a section moved across pages is a relocation, not
+// a delete + recreate: pass 1 writes the WHOLE tree (no deletes), pass 2 prunes
+// orphans. If pruning ran inline per page, page A's prune would delete a section's
+// file before page B (its new home) got to take it (`moveSectionFile`).
 //
-// Matches incoming items to files by stableId-name (clean overwrite), with the
-// `.uniweb/` uuid index as the rename anchor.
+// Matches incoming items to files by stableId-name (clean overwrite).
 function projectPages(pages, pagesDir, sourceLocale, report, prune, ctx) {
   // The mode the build reads the pages directory in: `pages/folder.yml` puts the whole site in folder mode.
   const rootMode = ctx.files?.levelMode(pagesDir) ?? folderModeOf(pagesDir, 'sections')
@@ -1103,9 +1072,8 @@ function placeOf(ctx, record, route, levelDir, levelMode, sourceLocale) {
   return { kind: 'folder', dir: join(levelDir, pageDirName(record, sourceLocale)) }
 }
 
-// The form the files kept a route in before the app moved it, by the rename index this copy wrote: an
-// `.md` page (`md`), or a folder read in folder mode (`pages`) or page mode (`sections`) where it was.
-// Null for a route new to them. Read before the move (`placeByUuid`), which takes the old place away.
+// The form the files kept a page in before the app moved it: an `.md` page (`md`), or a folder read in
+// folder mode (`pages`) or page mode (`sections`) where it was. Null for a page new to them.
 function oldForm(ctx, record) {
   const old = oldPlace(ctx, record?.$uuid)
   if (!old || !existsSync(old)) return null
@@ -1113,16 +1081,19 @@ function oldForm(ctx, record) {
   return folderModeOf(old, ctx.files?.levelMode(dirname(old)) ?? 'sections')
 }
 
-// Where the files kept an item before the app moved it: by the rename index this copy wrote, else, for
-// a page, at the route this copy's sync state last saw it at (`ctx.itemRoutes`). ⭐ A pull in a repository
-// has no rename index, so the route is all it goes by. ⛔ Until 2026-11-05 `oldForm` read the index alone,
-// and in a repository a moved route took the form of its `mode`.
+// Where the files keep a page, by what this copy last synced (`ctx.itemRoutes`): where it was, for one that
+// did not go where the app put it, since it changes form there or its files can't hold it.
 function oldPlace(ctx, uuid) {
-  const rel = uuid ? ctx?.oldIndex?.[uuid] : null
-  if (rel) return join(ctx.siteRoot, rel)
   const route = uuid ? ctx?.itemRoutes?.get(uuid) : null
   const place = route == null ? null : ctx?.files?.page(route)
   return place?.kind === 'md' ? place.file : place?.dir ?? null
+}
+
+// A page written new where it lands, since it changes form there, leaves its old files behind for the prune to
+// take, even from a level left with no page of its own.
+function leaveOldForm(ctx, record, target) {
+  const from = oldPlace(ctx, record?.$uuid)
+  if (from && from !== target && existsSync(from)) ctx.formerly?.add(from)
 }
 
 // ⭐ A DIRECTORY'S FORM — folder mode (`pages`) or page mode (`sections`) — by the page's own mode: an
@@ -1180,8 +1151,7 @@ function writeMdPage({ record, place, route, ctx, report, pageContext, sourceLoc
   }
   const section = record.page_sections[0]
   const stableId = recordStableId(section) || name
-  // A page renamed in the app moves its file, as a page folder moves (`placeByUuid`).
-  placeByUuid(ctx, record.$uuid, place.file)
+  leaveOldForm(ctx, record, place.file)
   const page = atomicPageSettings(record, { name, sourceLocale, existing: readFrontmatterQuietly(place.file), canon: pageContext.route, ctx, listHides })
   sectionRecordToFile({
     page,
@@ -1228,19 +1198,7 @@ function atomicPageSettings(record, { name, sourceLocale, existing, canon, ctx, 
   return out
 }
 
-// The directory name for a page record (slug, or `[param]/` for a dynamic page).
-// `slug` is a localized `{lang: value}` map on the wire (a page route stays
-// localized); the directory uses the canonical SOURCE-locale slug. `param_name`
-// is already a plain string.
-export function pageDirName(record, sourceLocale) {
-  const slug = unwrapLocalized(record.slug, sourceLocale)
-  if (!record.is_dynamic) return slug
-  // The multi-segment folder rides the wire as slug `...path` with
-  // `param_name: slug` (the handle it delivers by); it comes back as the one
-  // fixed spelling, never as `[slug]`.
-  if (slug === '...path') return '[...path]'
-  return `[${record.param_name || slug}]`
-}
+export { pageDirName }
 
 // Pass 1 — write + relocate every page dir, its page.yml/folder.yml, and its
 // section files, recursing into children. No deletes happen here. `routePrefix`
@@ -1250,6 +1208,7 @@ function writePagesTree(pages, pagesDir, sourceLocale, report, ctx, routePrefix 
   // A route the files give two pages for, and the pages the app has here and the files do not.
   let twice = false
   const notHere = new Set()
+  list = listAsNamed(list, ctx.names?.get(routePrefix))
   // What a strict `pages:` list keeps out of the menus stays the list's to say.
   const plan = strictListPlan({ pages, list, ctx, routePrefix, levelMode, sourceLocale, homepage: routePrefix ? null : ctx.homepage })
   for (const record of pages || []) {
@@ -1304,14 +1263,11 @@ function writePagesTree(pages, pagesDir, sourceLocale, report, ctx, routePrefix 
       continue
     }
     const pageDir = place.dir
-    // ⭐ A writable mount's own route is where the site's `paths:` puts it, never where a rename index
-    // last saw it: no move is made, and none recorded.
+    // ⭐ A writable mount's own route is where the site's `paths:` puts it (`followMountRoutes`).
     const mount = place.mount ?? null
-    // Its form, read before the move takes its old place away.
     const form = formOf(ctx, record, route, place, levelMode)
     ctx.forms?.set(record, form)
-    // Relocate the whole page dir if this uuid moved to a new slug, then record it.
-    if (!mount) placeByUuid(ctx, record.$uuid, pageDir, { folder: true })
+    if (!mount) leaveOldForm(ctx, record, pageDir)
 
     let sectionsArray = []
     let filesGiveOrder = false
@@ -1407,22 +1363,13 @@ function subtreeUuids(record) {
 
 // ⭐ WHAT A PULL LEAVES ALONE STAYS WHERE THE FILES KEEP IT. A page the app moved where the files cannot
 // hold it is not written there, so its files at the old place are the files' version of it, and the prune
-// must keep them: found by the rename index this copy wrote, else, for a page, by the route its sync state
-// last saw it at (`ctx.itemRoutes`). ⛔ Until 2026-11-04 the prune took them: a page of two sections moved
-// into an atomic-parent was held there and deleted where it was.
+// must keep them: found by where this copy's sync state has it. ⛔ Until 2026-11-04 the prune took them: a page
+// of two sections moved into an atomic-parent was held there and deleted where it was.
 function keepWhereTheFilesAre(ctx, uuids) {
   if (!ctx?.kept) return
   for (const uuid of uuids) {
-    const old = ctx.oldIndex[uuid]
-    if (old) {
-      ctx.kept.add(join(ctx.siteRoot, old))
-      ctx.newIndex[uuid] ??= old
-      continue
-    }
-    const route = ctx.itemRoutes?.get(uuid)
-    const place = route == null ? null : ctx.files?.page(route)
-    if (place?.kind === 'md') ctx.kept.add(place.file)
-    else if (place?.dir) ctx.kept.add(place.dir)
+    const path = oldPlace(ctx, uuid) ?? sectionFileOf(ctx, uuid)
+    if (path) ctx.kept.add(path)
   }
 }
 
@@ -1432,15 +1379,13 @@ function holdsKept(ctx, dir) {
   return false
 }
 
-// Each page's route by its item, as this copy's sync state last saw it: `pages/<route>/page.yml` (or
-// `folder.yml`), a parametric segment by its name, as `seenPageRoutes` reads them.
-function itemRoutesOf(items) {
-  const out = new Map()
-  for (const [key, uuid] of Object.entries(items || {})) {
-    const m = key.match(/^pages\/(.+)\/(?:page|folder)\.yml$/)
-    if (m && typeof uuid === 'string') out.set(uuid, m[1].split('/').map((seg) => seg.match(/^\[(.+)\]$/)?.[1] ?? seg).join('/'))
-  }
-  return out
+// This copy's sync state with each mounted route renamed in this pull under its new name.
+function itemsUnder(items, renamed) {
+  if (!items || !renamed.size) return items
+  return Object.fromEntries(Object.entries(items).map(([path, uuid]) => {
+    const [top, segment, ...rest] = path.split('/')
+    return [top === 'pages' && renamed.has(segment) ? [top, renamed.get(segment), ...rest].join('/') : path, uuid]
+  }))
 }
 
 // A mount's segment, as `resolveMounts` takes one: a simple name, with no dot or underscore before it.
@@ -1461,11 +1406,10 @@ const MOUNT_SEGMENT = /^[^/._][^/]*$/
  * @returns {{ siteYml: object, renamed: Map<string, string>, held: Set<string> }} the site config as it
  *   now stands, each mount's segment renamed to its new one, and the items of the routes held
  */
-function followMountRoutes({ siteRoot, siteYml, pagesDir, document, backend, sourceLocale, prune, report }) {
+function followMountRoutes({ siteRoot, siteYml, pagesDir, document, items, sourceLocale, prune, report }) {
   const out = { siteYml, renamed: new Map(), held: new Set() }
   const declared = mountEntriesOf(siteYml?.paths)
-  const items = backend ? readBackendState(siteRoot, backend).items || {} : {}
-  if (!declared.length || !Object.keys(items).length) return out
+  if (!declared.length || !Object.keys(items || {}).length) return out
   const roots = document?.pages || []
   const slugOf = (record) => unwrapLocalized(record?.slug, sourceLocale)
   const anywhere = (records, uuid) => (records || []).some((r) => r?.$uuid === uuid || anywhere(r?.$children, uuid))
@@ -1608,6 +1552,34 @@ function localizedTargets(slug, sourceLocale, ctx) {
   )
 }
 
+// ⭐ WHAT `site.yml`'s `i18n:` SAYS OF A PAGE BY ITS ADDRESS FOLLOWS THE PAGE: its address in each language
+// (`routeTranslations`), and a branch the site doesn't translate (`exclude`). It is in the files alone, so nobody
+// else would. ⛔ Until 2026-12-29 a page renamed in the app had its new address written beside its old one, both
+// with the one French address, which a page made later at the old one would then take.
+function followAddresses(siteRoot, addressNow) {
+  const i18n = readAuthoredYaml(join(siteRoot, 'site.yml'))?.i18n
+  if (!isPlainRecord(i18n)) return i18n
+  const moved = (route) => addressNow(route) !== route
+  const next = { ...i18n }
+  // What is left with nothing goes, since an empty map can't be edited into the file (`editYamlText`).
+  const without = (map) => (Object.values(map).some((value) => value !== undefined) ? map : undefined)
+  const { routeTranslations } = i18n
+  if (isPlainRecord(routeTranslations)) {
+    const now = Object.entries(routeTranslations).map(([locale, routes]) => {
+      if (!isPlainRecord(routes) || !Object.keys(routes).some(moved)) return [locale, routes]
+      return [locale, without(Object.fromEntries(Object.entries(routes).map(([route, own]) => [addressNow(route), own]).filter(([route]) => route !== null)))]
+    })
+    if (now.some(([locale, routes]) => routes !== routeTranslations[locale])) next.routeTranslations = without(Object.fromEntries(now.filter(([, routes]) => routes !== undefined)))
+  }
+  const branches = Array.isArray(i18n.exclude) ? i18n.exclude.map((branch) => [branch, `/${String(branch).replace(/^\/+|\/+$/g, '')}`]) : []
+  if (branches.some(([, route]) => moved(route))) {
+    const now = branches.map(([branch, route]) => (!moved(route) ? branch : String(branch).startsWith('/') ? addressNow(route) : addressNow(route)?.slice(1))).filter(Boolean)
+    next.exclude = now.length ? now : undefined
+  }
+  if (stableJson(next) !== stableJson(i18n)) writeSiteConfig(siteRoot, { i18n: without(next) ?? null })
+  return next
+}
+
 // `site.yml`'s `i18n.routeTranslations`, from the segments the pages carried — each route composed
 // as the build composes it. Written only when that changes it, since the write re-dumps `site.yml`.
 function writeRouteTranslations(siteRoot, routes) {
@@ -1658,7 +1630,8 @@ function strictListPlan({ pages, list, ctx, routePrefix, levelMode, sourceLocale
     // (`ctx.listsHide`): its stored page never had it, so it is the list's to hide, not a page the app
     // showed. Read as the app's, the first pull of a site pushed before 2026-12-06 would name every such
     // page in its list, and the published site would go on showing them.
-    const stale = !ctx.listsHide && found && !listed.has(name)
+    // One the app put on this level is a page it shows here, too.
+    const stale = !ctx.listsHide && found && !ctx.arrived?.has(record) && !listed.has(name)
     return { record, name, found, hidden: stale || normalizeHideIn({ hideIn: record.hide_in }).includes('*') }
   })
   const all = level.map((p) => p.name)
@@ -1678,6 +1651,22 @@ function strictListPlan({ pages, list, ctx, routePrefix, levelMode, sourceLocale
   if (!homeAfter(names)) return { out: new Set(), joins, all, fallback: true }
   const had = raw.filter((name) => all.includes(name))
   return { out, joins, names, changed: had.join('\n') !== names.join('\n') || !homeAfter(raw) }
+}
+
+// ⭐ A LEVEL'S `pages:` LIST CALLS EACH PAGE WHAT IT IS CALLED NOW (`names`, `page-moves.js`): one renamed in the
+// app takes its name there, and one deleted or put elsewhere is no longer named, or the build would say at every
+// run that the list names no page. A list that would be left with nothing stays, since it is what hides the rest.
+function listAsNamed(list, names) {
+  if (!names || !Array.isArray(list?.pages)) return list
+  const next = list.pages.flatMap((entry) => {
+    const name = extractItemName(entry)
+    if (!names.has(name)) return [entry]
+    const now = names.get(name)
+    return now === null ? [] : [typeof entry === 'string' ? now : { [now]: entry[name] }]
+  })
+  if (!next.length || stableJson(next) === stableJson(list.pages)) return list
+  list.write(next)
+  return { ...list, pages: next }
 }
 
 // Whether the files give these pages, which a strict list leaves out, in this order: the `.md` pages
@@ -1848,10 +1837,12 @@ function prunePagesTree(pages, pagesDir, sourceLocale, report, ctx = null, route
     if (place.mount) prunePagesTree(record.$children || [], place.mount.dir, sourceLocale, report, ctx, route, place.mount.childMode)
     else prunePagesTree(record.$children || [], pageDir, sourceLocale, report, ctx, route, folderModeOf(pageDir, levelMode))
   }
-  // A page the app moved that changed form, as this level kept it (`placeByUuid`): it goes, even from a
-  // level left with no page of its own, since the page itself was written where it lands.
+  // A page the app moved that changed form, as this level kept it (`leaveOldForm`): it goes, even from a
+  // level left with no page of its own, since the page itself was written where it lands. Unless another
+  // page is there by now.
+  const taken = new Set([...incomingDirs, ...incomingFiles].map((name) => join(pagesDir, name)))
   for (const p of ctx?.formerly ?? []) {
-    if (dirname(p) !== pagesDir || !existsSync(p) || holdsKept(ctx, p) || ctx.files?.holds?.(p)) continue
+    if (dirname(p) !== pagesDir || taken.has(p) || !existsSync(p) || holdsKept(ctx, p) || ctx.files?.holds?.(p)) continue
     rmSync(p, { recursive: true, force: true })
     report.deleted.push(p)
   }
@@ -2031,7 +2022,7 @@ function projectLayout(layoutSections, layoutBaseDir, report, prune, ctx) {
     const filePath = fileOf.get(entry)
     // A relocation into a new area folder needs the folder first.
     mkdirSync(dirname(filePath), { recursive: true })
-    placeByUuid(ctx, record.$uuid, filePath)
+    moveSectionFile(ctx, record.$uuid, filePath)
     // Its free-form translation lives at the area's route, as the build reads it (`layoutAreaRoute`).
     const stableId = recordStableId(record)
     const page = { route: layoutAreaRoute(record.layout_name, record.area || stableId) }
@@ -2051,6 +2042,7 @@ function projectLayout(layoutSections, layoutBaseDir, report, prune, ctx) {
     })
     report.layout.push(filePath)
     written.push(filePath)
+    ctx?.written?.add(filePath)
   }
   if (!prune) return
   const only = written.length > 0 ? null : new Set((ctx?.seenLayout ?? []).map((unit) => layoutUnitFile(layoutBaseDir, unit)))
@@ -2179,6 +2171,39 @@ export function siteContentDocumentToProject({ document, siteRoot, backend = nul
 
   const report = { config: null, collections: null, locales: null, assets: null, pages: [], sections: [], layout: [], deleted: [], renamed: [], leftAlone: [], held: [], mountedPages: [], mountRoutes: [] }
 
+  // Where the tree goes is what this project's own `site.yml` says — the file the next push and the
+  // build read, and one a document never writes `paths` into. See `siteContentDirs`.
+  let siteYml = readAuthoredYaml(join(siteRoot, 'site.yml'))
+  const { pagesDir, layoutDir } = siteContentDirs(siteRoot, siteYml)
+  // Which page is which is read from this copy's sync state AS IT STOOD BEFORE THIS PULL (`priorItems`).
+  // ⛔ Until 2026-11-05 it was read after the pull had merged the pulled document's in, so a page the app moved
+  // had both routes, and the one kept was whichever sorted last: a held page's files were pruned from where
+  // they were.
+  const lastSynced = priorItems ?? (backend ? readBackendState(siteRoot, backend).items : null)
+  // A mount's own route renamed or removed in the app, said in `paths:` before any page is placed.
+  const mountRoutes = followMountRoutes({ siteRoot, siteYml, pagesDir, document, items: lastSynced, sourceLocale, prune, report })
+  siteYml = mountRoutes.siteYml
+  // A writable mount stays one under its new name.
+  const writable = (writableMounts || []).map((segment) => mountRoutes.renamed.get(segment) ?? segment)
+
+  // ⭐ WHERE EACH PAGE IS KEPT — found in the files by the build's rules (`page-files.js`), so a page
+  // is written where it lives: a numbered folder, a folder-mode `.md` file, a writable mount's folder.
+  // A read-only mount's pages, and a route the files give two pages for, are neither written nor
+  // pruned. `seen`, the pages this copy has seen the backend hold, by route: a prune deletes an `.md` page only then.
+  const synced = itemsUnder(lastSynced, mountRoutes.renamed)
+  const keptAt = (items) => sitePageFiles(siteYml, pagesDir, { seen: seenPageRoutes(items), siteRoot, writable })
+  const asSynced = keptAt(synced)
+  // ⭐ AND WHAT THE APP MOVED IS MOVED BEFORE ANYTHING IS WRITTEN (`page-moves.js`): each page's directory, with
+  // everything kept in it, is where the site has the page now.
+  const follow = followPageMoves({ siteRoot, pagesDir, pages: document?.pages, files: asSynced, items: synced, sourceLocale, prune, held: mountRoutes.held, segments: mountRoutes.renamed })
+  report.renamed.push(...follow.moved)
+  // For each unit, where the files keep it now: for a page the pull holds, where a push reads it.
+  const items = (report.items = follow.items)
+  const files = follow.moved.length ? keptAt(items) : asSynced
+  // The tree a key names its file by: pages and layout wherever `paths:` puts them, and each mount
+  // the pull writes into. (A read-only mount's pages are never written.)
+  const tree = siteTree(siteRoot, { pagesDir, layoutDir, mounts: files.writable })
+
   // Put the author's own asset paths back before anything is serialized. Stored
   // content carries an id and a serve URL; only the committed map knows the ref
   // the author wrote. Without this a push/pull cycle rewrites every image in a
@@ -2191,13 +2216,27 @@ export function siteContentDocumentToProject({ document, siteRoot, backend = nul
   // abstract.
   // ⭐ Two files of the same bytes are one asset, so `restoreAssetRefs` gives every reference to it the
   // first of their paths, and each writer keeps the one the files name (`sameStoredFile`).
-  const assetMap = backend ? readBackendState(siteRoot, backend).assets || {} : {}
+  // ⭐ And each path is one its file is at once this pull is done: a file that moved with its page is listed
+  // where it is, and one that goes with a page the app deleted, while the site still shows it, goes beside
+  // the text that does (`located-media.js`).
+  const recorded = backend ? readBackendState(siteRoot, backend).assets || {} : {}
+  let assetMap
+  try {
+    const { assets, leaving } = assetsWhereTheyAre(recorded, { siteRoot, tree, mounted: files.mounted, segments: mountRoutes.renamed, fileNow: follow.fileNow, leaves: follow.leaves })
+    report.assets = restoreAssetRefs(document, assets)
+    const kept = keepShownFiles(document, leaving, { siteRoot, tree, homes: follow.homes, layoutDir })
+    assetMap = Object.fromEntries(
+      Object.entries(assets).filter(([ref]) => !leaving.has(ref) || kept.has(ref)).map(([ref, entry]) => [kept.get(ref) ?? ref, entry])
+    )
+  } finally {
+    follow.done()
+  }
+  if (backend) setBackendMap(siteRoot, backend, 'assets', assetMap)
 
   // Collects target-locale translations of localized scalars as they're projected;
   // flushed to locales/{locale}.json at the end (the manifest stays derivable).
   const collector = createTranslationCollector(sourceLocale, { siteRoot, languages: documentLanguages(document, sourceLocale), sameFile: sameStoredFile(assetMap) })
 
-  report.assets = restoreAssetRefs(document, assetMap)
   // ⭐ And each stored link to a page as the page's path (`page-refs.js`): what a file shows, where
   // the store keeps the id an editor links by.
   const refIndex = pageRefIndex(pageRefPages(document?.pages, sourceLocale, buildRouteOf))
@@ -2211,39 +2250,17 @@ export function siteContentDocumentToProject({ document, siteRoot, backend = nul
   report.config = siteInfoToConfig({ document, siteRoot, backend, sourceLocale, collector, keepAuthoredFoundation, sameFile: sameStoredFile(assetMap, { siteRoot }), scope, foundation, settingsFields })
   report.queries = declarationsToQueriesYml({ document, siteRoot, scope, foundation, synced: prune ? priorQueries : null })
 
-  // The uuid identity index (gitignored `.uniweb/`): read the prior map to anchor
-  // rename detection, build a fresh one as we project, then persist it. Items not
-  // re-projected (deleted) drop out naturally. `collector` rides along to capture
-  // localized scalars during the page walk.
+  // `collector` rides along to capture localized scalars during the page walk.
   // `takesSubroutes`: the deployment's page Section takes `subroutes` (`managedPageKeys`).
-  const ctx = { siteRoot, oldIndex: readPullIndex(siteRoot), newIndex: {}, report, collector, sourceLocale, sectionFiles: new Map(), dataModel, sectionType, media: mediaKeys.size ? { siteRoot, keys: mediaKeys } : null, takesSubroutes: Array.isArray(pageFields) && pageFields.includes('subroutes') }
-  ctx.sameFile = sameStoredFile(assetMap, { siteRoot, tree: () => ctx.media?.tree ?? [] })
-  // Where the site keeps its localized URLs — `site.yml`'s map, when it has one (`pageSlugToYml`).
-  const siteMap = readAuthoredYaml(join(siteRoot, 'site.yml'))?.i18n?.routeTranslations
+  const ctx = { siteRoot, layoutDir, report, collector, sourceLocale, dataModel, sectionType, takesSubroutes: Array.isArray(pageFields) && pageFields.includes('subroutes') }
+  ctx.media = mediaKeys.size ? { siteRoot, keys: mediaKeys, tree } : null
+  ctx.sameFile = sameStoredFile(assetMap, { siteRoot, tree: () => tree })
+  // Where the site keeps its localized URLs — `site.yml`'s map, when it has one (`pageSlugToYml`) — and the
+  // branches it doesn't translate: a translation read there comes back for its place alone (`translationContext`).
+  const i18n = followAddresses(siteRoot, follow.addressNow)
+  const siteMap = i18n?.routeTranslations
   ctx.routes = { siteMap: isPlainRecord(siteMap) && Object.keys(siteMap).length ? siteMap : null, slugs: new Map() }
-
-  // Where the tree goes is what this project's own `site.yml` says — the file the next push and the
-  // build read, and one a document never writes `paths` into. See `siteContentDirs`.
-  let siteYml = readAuthoredYaml(join(siteRoot, 'site.yml'))
-  const { pagesDir, layoutDir: layoutBaseDir } = siteContentDirs(siteRoot, siteYml)
-  // A mount's own route renamed or removed in the app, said in `paths:` before any page is placed.
-  const mountRoutes = followMountRoutes({ siteRoot, siteYml, pagesDir, document, backend, sourceLocale, prune, report })
-  siteYml = mountRoutes.siteYml
-  ctx.heldMounts = mountRoutes.held
-  // The branches the site doesn't translate: a translation read there comes back for its place alone (`translationContext`).
-  ctx.exclude = siteYml?.i18n?.exclude ?? null
-  // A writable mount stays one under its new name.
-  const writable = (writableMounts || []).map((segment) => mountRoutes.renamed.get(segment) ?? segment)
-  // ⭐ WHERE EACH PAGE IS KEPT — found in the files by the build's rules (`page-files.js`), so a page
-  // is written where it lives: a numbered folder, a folder-mode `.md` file, a writable mount's folder.
-  // A read-only mount's pages, and a route the files give two pages for, are neither written nor
-  // pruned. Each record's place, once decided, is the one every pass below reads (`places`).
-  // The pages this copy has seen the backend hold, by route: a prune deletes an `.md` page only then.
-  // ⭐ AS THEY STOOD BEFORE THIS PULL (`priorItems`): in a repository the pull runs where there is no
-  // rename index, so where a page was is read from these alone. ⛔ Until 2026-11-05 they were read
-  // after the pull had merged the pulled document's in, so a page the app moved had both routes, and
-  // the one kept was whichever sorted last: a held page's files were pruned from where they were.
-  const items = priorItems ?? (backend ? readBackendState(siteRoot, backend).items : null)
+  ctx.exclude = i18n?.exclude ?? null
   // ⭐ Whether the site on this backend holds the hiding the project's strict `pages:` lists give, as
   // the first push that sent it recorded in `sync.json` (`strictListsHide`, `cli/src/backend/site-sync.js`),
   // which a teammate's copy gets with the rest of the file: only then is a page such a list leaves out
@@ -2253,16 +2270,20 @@ export function siteContentDocumentToProject({ document, siteRoot, backend = nul
   ctx.seen = seenPageRoutes(items)
   ctx.seenSections = seenPageSections(items)
   ctx.seenLayout = Object.keys(items || {}).filter((key) => key.startsWith('layout/')).map((key) => key.slice('layout/'.length))
-  ctx.itemRoutes = itemRoutesOf(items)
+  ctx.itemRoutes = new Map([...pageUnits(items)].map(([uuid, unit]) => [uuid, routeOfUnit(unit)]))
+  ctx.sectionUnits = new Map(Object.entries(items || {}).filter(([path]) => path.endsWith('.md')).map(([path, uuid]) => [uuid, path]))
+  ctx.heldMounts = mountRoutes.held
+  ctx.names = follow.names
+  ctx.arrived = follow.arrived
+  ctx.files = files
+  // Each record's place and form, once decided, is the one every pass below reads.
+  ctx.places = new Map()
+  ctx.forms = new Map()
+  ctx.sectionFiles = new Map()
+  ctx.written = new Set()
   ctx.kept = new Set()
   ctx.formerly = new Set()
-  ctx.forms = new Map()
-  ctx.files = sitePageFiles(siteYml, pagesDir, { seen: ctx.seen, siteRoot, writable })
-  ctx.places = new Map()
   ctx.fileLinks = pageFileTargets(ctx, document?.pages, sourceLocale)
-  // The tree a key names its file by: pages and layout wherever `paths:` puts them, and each mount
-  // the pull writes into. (A read-only mount's pages are never written.)
-  if (ctx.media) ctx.media.tree = siteTree(siteRoot, { pagesDir, layoutDir: layoutBaseDir, mounts: ctx.files.writable })
   // The root page the backend marks as the homepage, by the directory it is written to.
   const home = (document?.pages || []).find((p) => p?.is_index)
   ctx.homepage = home ? pageDirName(home, sourceLocale) : null
@@ -2285,7 +2306,7 @@ export function siteContentDocumentToProject({ document, siteRoot, backend = nul
       writeSiteConfig(siteRoot, { index: ctx.homepage })
     }
   }
-  projectLayout(document?.layout_sections, layoutBaseDir, report, prune, ctx)
+  projectLayout(document?.layout_sections, layoutDir, report, prune, ctx)
 
   report.locales = writeLocaleTranslations(siteRoot, collector.byLocale, '', collector.says, collector.marks)
   // Target-locale FREE-FORM bodies → locales/freeform/{locale}/<relpath> + manifest.
@@ -2293,6 +2314,5 @@ export function siteContentDocumentToProject({ document, siteRoot, backend = nul
   // What the files hold no place for, kept for the push to send back: this document is the whole site.
   report.kept = writeKept(siteRoot, collector.kept)
   report.outsideLanguages = [...collector.outside].sort()
-  writePullIndex(siteRoot, ctx.newIndex)
   return report
 }

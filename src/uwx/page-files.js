@@ -74,6 +74,24 @@ export function folderConfigOf(dir, inheritedMode) {
   return { config: source === 'folder.yml' ? folderYml : source === 'page.yml' ? pageYml : {}, mode, source }
 }
 
+/**
+ * The name of the directory a page is kept in: its slug, in the source language, or `[param]` for a parametric
+ * page. `param_name` is a plain string.
+ *
+ * @param {object} record - the page's record
+ * @param {string} sourceLocale
+ * @returns {string}
+ */
+export function pageDirName(record, sourceLocale) {
+  const slug = unwrapLocalized(record.slug, sourceLocale)
+  if (!record.is_dynamic) return slug
+  // The multi-segment folder rides the wire as slug `...path` with
+  // `param_name: slug` (the handle it delivers by); it comes back as the one
+  // fixed spelling, never as `[slug]`.
+  if (slug === '...path') return '[...path]'
+  return `[${record.param_name || slug}]`
+}
+
 const isDirectory = (p) => {
   try {
     return statSync(p).isDirectory()
@@ -103,11 +121,12 @@ const isDirectory = (p) => {
  *   caller may write, each walked into from `siteRoot`
  * @returns {{
  *   page: (route: string) => object|null,
+ *   routes: () => string[],
  *   levelMode: (dir: string) => 'pages'|'sections'|undefined,
  *   mounted: Set<string>,
  *   writable: Map<string, string>,
  *   holds: (dir: string) => boolean,
- * }} `mounted`, every mount's segment, whose local folder is a stub; `writable`, each writable
+ * }} `routes`, of every page the files hold but a read-only mount's; `mounted`, every mount's segment, whose local folder is a stub; `writable`, each writable
  *   mount's segment and folder
  */
 export function sitePageFiles(siteYml, pagesDir, { seen = null, siteRoot = null, writable = null } = {}) {
@@ -208,6 +227,7 @@ export function sitePageFiles(siteYml, pagesDir, { seen = null, siteRoot = null,
       if (mounted.has(segment) && !writableMounts.has(segment)) return mountedRoutes.get(String(route)) ?? { kind: 'mounted', segment }
       return places.get(route) ?? null
     },
+    routes: () => [...places.keys()],
     levelMode: (dir) => modes.get(dir),
     mounted,
     writable: writableMounts,

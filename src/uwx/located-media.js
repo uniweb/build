@@ -19,11 +19,12 @@
  * ⚠️ A file outside both the site's folder and every folder its `paths:` names has no such key, and
  * stays warned and skipped. Two files with the same bytes are one asset. A pull keeps the path a
  * section, its translations and `site.yml` already name (`asset-map.js::sameStoredFile`). A reference
- * new to the files, and a record's, takes the first path `sync.json` lists.
+ * new to the files takes the first path `sync.json` lists that is there (`assetsWhereTheyAre`), and a
+ * record's the first in `public/`.
  */
 
-import { existsSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, parse, relative, sep } from 'node:path'
 
 /**
  * The site's tree, as its `paths:` lay it out: each folder mounted at `pages/<segment>`, the pages
@@ -148,4 +149,119 @@ export function writtenRefs(value, { siteRoot, filePath, keys, tree = [] }) {
 /** `sync.json`'s asset keys that name a site file — every key that is not a `/x` path. */
 export function siteFileKeys(assetMap) {
   return new Set(Object.keys(assetMap || {}).filter((k) => !k.startsWith('/')))
+}
+
+/**
+ * ⭐ A STORED FILE IS NAMED BY A PATH IT IS AT. `sync.json` lists each file by the path a push read it at, and a
+ * push takes none out, so a file that moved with its page's directory is listed where it was too. The path it is
+ * at now comes first, for a reference new to the files (`asset-map.js::restoreAssetRefs`), and one in a page's
+ * directory that is gone goes. A path that names nothing here otherwise stays: the file may only be missing from
+ * this copy, as media kept out of git are, or be in a mounted folder a pull doesn't write into.
+ *
+ * ⛔ Until 2026-12-29 a pull wrote the first path listed, so once a developer had renamed a page's directory and
+ * pushed, an edit in the app to a text with a picture brought it back naming a file that was gone, and the next
+ * push took the picture off the site.
+ *
+ * @param {Object<string, { id: string, served?: string }>} assetMap - `sync.json`'s, by path
+ * @param {object} where
+ * @param {string} where.siteRoot
+ * @param {Array<[string, string]>} where.tree - `siteTree`, as the site has it now
+ * @param {Set<string>} [where.mounted] - the segments `paths:` mounts a folder at
+ * @param {Map<string, string>} [where.segments] - each mounted route renamed in this pull
+ * @param {(path: string) => string} [where.fileNow] - where a file this pull has moved is
+ * @param {(path: string) => boolean} [where.leaves] - whether a file goes with a page this pull takes out
+ * @returns {{ assets: Object<string, object>, leaving: Map<string, string> }} `leaving`, the file of each path
+ *   that names one which goes and is nowhere else
+ */
+export function assetsWhereTheyAre(assetMap, { siteRoot, tree, mounted = new Set(), segments = new Map(), fileNow = (path) => path, leaves = () => false }) {
+  const byId = new Map()
+  for (const [listed, entry] of Object.entries(assetMap || {})) {
+    const segment = listed.match(/^pages\/([^/]+)\//)?.[1]
+    const was = segments.has(segment) ? `pages/${segments.get(segment)}/${listed.slice(`pages/${segment}/`.length)}` : listed
+    const file = was.startsWith('/') ? join(siteRoot, 'public', was) : siteFileOf(siteRoot, was, tree)
+    const path = fileNow(file)
+    const there = existsSync(path)
+    const goes = there && leaves(file)
+    const ref = path === file || goes ? was : (siteFileKey(siteRoot, path, tree) ?? was)
+    const [top, page] = ref.split('/')
+    const lost = !there && top === 'pages' && !mounted.has(page) && !existsSync(siteFileOf(siteRoot, `pages/${page}`, tree))
+    const id = entry?.id ?? listed
+    if (!byId.has(id)) byId.set(id, [])
+    byId.get(id).push({ ref, path, entry, there, goes, lost })
+  }
+  const assets = {}
+  const leaving = new Map()
+  for (const paths of byId.values()) {
+    const at = paths.filter((one) => one.there && !one.goes)
+    if (!at.length) at.push(...paths.filter((one) => one.goes).slice(0, 1))
+    for (const { ref, path, goes } of at) if (goes) leaving.set(ref, path)
+    const elsewhere = paths.filter((one) => !one.there && !(one.lost && at.length))
+    // What the push learned of the asset (`served`) is every path's.
+    const served = paths.find(({ entry }) => entry?.served)?.entry.served
+    for (const { ref, entry } of [...at, ...elsewhere]) assets[ref] = served && !entry.served ? { ...entry, served } : entry
+  }
+  return { assets, leaving }
+}
+
+/**
+ * ⭐ A PICTURE THE SITE SHOWS KEEPS ITS FILE, WHATEVER BECOMES OF THE PAGE IT WAS BESIDE. One beside a page the
+ * app deleted goes with the page's directory, and the site may still show it: a page pasted in the app and the
+ * first one deleted, a section pasted on another page. It goes beside the first text that shows it, or into the
+ * layout's folder, or `public/` for what is written in neither. Mutates `document`, whose references say the
+ * paths they were restored to (`asset-map.js::restoreAssetRefs`).
+ *
+ * @param {object} document - the site-content document
+ * @param {Map<string, string>} leaving - `assetsWhereTheyAre`'s
+ * @param {{ siteRoot: string, tree: Array<[string, string]>, homes: Map<object, string>, layoutDir: string }} where -
+ *   `homes`, the folder each page's text is written in; a page that has none is written nowhere
+ * @returns {Map<string, string>} each path that named one of them, and the one it has now
+ */
+export function keepShownFiles(document, leaving, { siteRoot, tree, homes, layoutDir }) {
+  const kept = new Map()
+  if (!leaving.size) return kept
+  const publicDir = join(siteRoot, 'public')
+  const keep = (ref, dir) => {
+    const from = leaving.get(ref)
+    const { name, ext } = parse(from)
+    let to = join(dir, name + ext)
+    for (let n = 2; existsSync(to) && !readFileSync(to).equals(readFileSync(from)); n++) to = join(dir, `${name}-${n}${ext}`)
+    if (!existsSync(to)) {
+      mkdirSync(dir, { recursive: true })
+      copyFileSync(from, to)
+    }
+    const key = dir === publicDir ? null : siteFileKey(siteRoot, to, tree)
+    if (!key && dir !== publicDir) return keep(ref, publicDir)
+    kept.set(ref, key ?? `/${basename(to)}`)
+    return kept.get(ref)
+  }
+  // Every reference is a value of its own; words that spell a path, in a page about files, are a text node's.
+  const follow = (node, dir) => {
+    for (const [at, value] of Object.entries(node || {})) {
+      if (typeof value === 'string') {
+        if (leaving.has(value) && !(at === 'text' && node.type === 'text')) node[at] = kept.get(value) ?? keep(value, dir)
+      } else if (value && typeof value === 'object') follow(value, dir)
+    }
+  }
+  const settings = []
+  const visit = (pages) => {
+    for (const page of pages || []) {
+      const { page_sections: sections, $children, ...own } = page
+      if (homes.has(page)) {
+        follow(sections, homes.get(page))
+        settings.push([page, own])
+      }
+      visit($children)
+    }
+  }
+  visit(document?.pages)
+  follow(document?.layout_sections, layoutDir)
+  // What a page or the site says of itself, in its config: no text of its own to stand beside.
+  for (const [page, own] of settings) {
+    follow(own, publicDir)
+    Object.assign(page, own)
+  }
+  for (const [key, value] of Object.entries(document || {})) {
+    if (!['pages', 'layout_sections'].includes(key) && value && typeof value === 'object') follow(value, publicDir)
+  }
+  return kept
 }

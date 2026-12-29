@@ -241,7 +241,7 @@ describe('siteContentDocumentToProject — pages tree + layout', () => {
     expect(readFileSync(join(dir, 'pages/home/hero.md'), 'utf8')).toBe(before)
   })
 
-  it('persists per-item uuids in the gitignored .uniweb/ index, NOT in authored files', () => {
+  it('writes no uuid in an authored file: which page or section each one is, `sync.json` says', () => {
     const withUuids = {
       info: { name: { en: 'S' }, foundation: '@a/base' },
       pages: [
@@ -273,12 +273,8 @@ describe('siteContentDocumentToProject — pages tree + layout', () => {
     expect(pageYml.ids).toBeUndefined()
     // the .md body carries no uuid either
     expect(readFileSync(join(dir, 'pages/home/hero.md'), 'utf8')).not.toContain('0192-hero')
-
-    // the uuid → relative-path map lives in the gitignored .uniweb/ index.
-    const index = JSON.parse(readFileSync(join(dir, '.uniweb/pull-index.json'), 'utf8'))
-    expect(index.items['0192-page']).toBe(join('pages', 'home'))
-    expect(index.items['0192-hero']).toBe(join('pages', 'home', 'hero.md'))
-    expect(index.items['0192-card']).toBe(join('pages', 'home', 'card-a.md'))
+    // …nor is a file of the pull's own left beside them: until 2026-12-29 one held what `sync.json` says.
+    expect(existsSync(join(dir, '.uniweb'))).toBe(false)
   })
 })
 
@@ -468,7 +464,9 @@ describe('siteContentDocumentToProject — uuid-anchored rename detection', () =
   const homePage = (sections) => ({ $id: 'home', $uuid: 'P1', slug: 'home', mode: 'page', stable_id: 'home', page_sections: sections })
 
   it('renames a section .md in place when its uuid maps to a new stable_id (not delete + create)', () => {
-    siteContentDocumentToProject({ document: { info, pages: [homePage([sec('hero', 'S1', 'Hi'), sec('features', 'S2', 'F')])] }, siteRoot: dir })
+    const v1 = { info, pages: [homePage([sec('hero', 'S1', 'Hi'), sec('features', 'S2', 'F')])] }
+    const priorItems = collectUnitUuids(v1)
+    siteContentDocumentToProject({ document: v1, siteRoot: dir })
     assert_exists('pages/home/features.md')
 
     // The app renamed section S2: features → capabilities (same uuid).
@@ -476,6 +474,7 @@ describe('siteContentDocumentToProject — uuid-anchored rename detection', () =
       document: { info, pages: [homePage([sec('hero', 'S1', 'Hi'), sec('capabilities', 'S2', 'F')])] },
       siteRoot: dir,
       prune: true,
+      priorItems,
     })
 
     expect(existsSync(join(dir, 'pages/home/features.md'))).toBe(false)
@@ -484,17 +483,16 @@ describe('siteContentDocumentToProject — uuid-anchored rename detection', () =
     expect(report.deleted).toEqual([]) // a rename is NOT a delete
     const pageYml = yaml.load(readFileSync(join(dir, 'pages/home/page.yml'), 'utf8'))
     expect(pageYml.sections).toEqual(['hero', 'capabilities', '...'])
-    expect(pageYml.ids).toBeUndefined() // identity lives in .uniweb/, not page.yml
+    expect(pageYml.ids).toBeUndefined() // identity lives in sync.json, not page.yml
   })
 
   it('relocates a section moved across pages (A→B) instead of delete + create (A7)', () => {
     const pg = (slug, uuid, sections) => ({ $id: slug, $uuid: uuid, slug, mode: 'page', stable_id: slug, page_sections: sections })
 
     // v1: home has hero + features; about has intro.
-    siteContentDocumentToProject({
-      document: { info, pages: [pg('home', 'P1', [sec('hero', 'S1', 'Hi'), sec('features', 'S2', 'F')]), pg('about', 'P2', [sec('intro', 'S3', 'X')])] },
-      siteRoot: dir,
-    })
+    const v1 = { info, pages: [pg('home', 'P1', [sec('hero', 'S1', 'Hi'), sec('features', 'S2', 'F')]), pg('about', 'P2', [sec('intro', 'S3', 'X')])] }
+    const priorItems = collectUnitUuids(v1)
+    siteContentDocumentToProject({ document: v1, siteRoot: dir })
     assert_exists('pages/home/features.md')
 
     // v2: the app moved section S2 (features) from home to about. Same uuid.
@@ -502,6 +500,7 @@ describe('siteContentDocumentToProject — uuid-anchored rename detection', () =
       document: { info, pages: [pg('home', 'P1', [sec('hero', 'S1', 'Hi')]), pg('about', 'P2', [sec('intro', 'S3', 'X'), sec('features', 'S2', 'F')])] },
       siteRoot: dir,
       prune: true,
+      priorItems,
     })
 
     expect(existsSync(join(dir, 'pages/home/features.md'))).toBe(false)
@@ -512,12 +511,14 @@ describe('siteContentDocumentToProject — uuid-anchored rename detection', () =
   })
 
   it('renames a page directory in place when its uuid maps to a new slug', () => {
-    siteContentDocumentToProject({ document: { info, pages: [homePage([sec('hero', 'S1', 'Hi')])] }, siteRoot: dir })
+    const v1 = { info, pages: [homePage([sec('hero', 'S1', 'Hi')])] }
+    const priorItems = collectUnitUuids(v1)
+    siteContentDocumentToProject({ document: v1, siteRoot: dir })
     assert_exists('pages/home/hero.md')
 
     // The app renamed the page slug: home → start (same uuid P1).
     const renamed = { $id: 'home', $uuid: 'P1', slug: 'start', mode: 'page', stable_id: 'home', page_sections: [sec('hero', 'S1', 'Hi')] }
-    const report = siteContentDocumentToProject({ document: { info, pages: [renamed] }, siteRoot: dir, prune: true })
+    const report = siteContentDocumentToProject({ document: { info, pages: [renamed] }, siteRoot: dir, prune: true, priorItems })
 
     expect(existsSync(join(dir, 'pages/home'))).toBe(false)
     expect(existsSync(join(dir, 'pages/start/hero.md'))).toBe(true) // sections moved with the dir
@@ -1698,11 +1699,13 @@ describe('siteContentDocumentToProject — layout reconcile (A6)', () => {
   })
 
   it('renames a layout file in place when its uuid maps to a new area (not delete + create)', () => {
-    siteContentDocumentToProject({ document: { info, layout_sections: [lsec('header', 'default', 'L1', 'H')] }, siteRoot: dir })
+    const v1 = { info, layout_sections: [lsec('header', 'default', 'L1', 'H')] }
+    const priorItems = collectUnitUuids(v1)
+    siteContentDocumentToProject({ document: v1, siteRoot: dir })
     expect(existsSync(join(dir, 'layout/header.md'))).toBe(true)
 
     // The app renamed the layout area header → topbar (same uuid L1).
-    const report = siteContentDocumentToProject({ document: { info, layout_sections: [lsec('topbar', 'default', 'L1', 'H')] }, siteRoot: dir, prune: true })
+    const report = siteContentDocumentToProject({ document: { info, layout_sections: [lsec('topbar', 'default', 'L1', 'H')] }, siteRoot: dir, prune: true, priorItems })
 
     expect(existsSync(join(dir, 'layout/header.md'))).toBe(false)
     expect(existsSync(join(dir, 'layout/topbar.md'))).toBe(true)

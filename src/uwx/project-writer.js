@@ -285,7 +285,8 @@ function mergeYamlConfig(filePath, changes, { replace = [] } = {}) {
       // schema: '@/event' }` (measured 2026-09-23). Anything else that is not an
       // object has nothing to keep, so the incoming value replaces it.
       const current = existing[key]
-      existing[key] = isPlainObject(current) ? { ...current, ...value } : value
+      existing[key] = isPlainObject(current) ? { ...current, ...value } : { ...value }
+      for (const [name, one] of Object.entries(existing[key])) if (one === undefined) delete existing[key][name]
     } else {
       existing[key] = value
     }
@@ -340,7 +341,7 @@ export function writeSitePaths(siteRoot, paths) {
 
 /**
  * Merge `config` into `site.yml` (shallow). Preserves keys not present in the
- * update (foundation, base, paths, …).
+ * update (foundation, base, paths, …). A key given as `null` is removed, and one inside a block as `undefined`.
  *
  * ⛔ The declaration keys (`query` / `fetch` / `data`) are written WHOLE, never
  * merged: a declaration is one value, and merging an incoming `fetch:` into the

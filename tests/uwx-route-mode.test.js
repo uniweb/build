@@ -20,7 +20,9 @@ import { siteProjectToDocument, siteContentDocumentToProject, collectSiteUnits, 
 import { collectSiteContent } from '../src/site/content-collector.js'
 
 let dir
+let items // what this copy last synced: each page and section by where its files are (`sync.json`'s)
 beforeEach(() => {
+  items = null
   dir = mkdtempSync(join(tmpdir(), 'uwx-route-mode-'))
   writeFileSync(join(dir, 'site.yml'), "name: S\nfoundation: '@a/b'\n")
 })
@@ -96,12 +98,13 @@ function withUuids(doc) {
   return doc
 }
 
-// The tree pushed and pulled once, so this copy's rename index knows where each page is kept.
-async function synced() {
-  put(TREE)
+// The tree pushed and pulled once, so this copy's sync state knows where each page is kept.
+async function synced(files = TREE) {
+  put(files)
   spawnSync('git', ['init', '-q'], { cwd: dir })
   const doc = withUuids(await siteProjectToDocument(dir))
-  siteContentDocumentToProject({ document: structuredClone(doc), siteRoot: dir, prune: true })
+  items = collectUnitUuids(doc)
+  pull(doc)
   spawnSync('git', ['add', '-A'], { cwd: dir })
   spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@localhost', 'commit', '-qm', 'synced'], { cwd: dir })
   return doc
@@ -109,7 +112,7 @@ async function synced() {
 const changed = () =>
   spawnSync('git', ['status', '--porcelain', '--untracked-files=all', '--', 'pages'], { cwd: dir, encoding: 'utf8' }).stdout
     .split('\n').filter(Boolean).map((l) => `${l.slice(0, 2).trim()} ${l.slice(3).replace('pages/', '')}`).sort()
-const pull = (doc) => siteContentDocumentToProject({ document: structuredClone(doc), siteRoot: dir, prune: true })
+const pull = (doc) => siteContentDocumentToProject({ document: structuredClone(doc), siteRoot: dir, prune: true, priorItems: items })
 
 describe('what a push writes in `mode`', () => {
   // Each page's own mode (2026-11-05). ⛔ Until then: `single-section` on the page
@@ -234,31 +237,24 @@ describe('what a pull writes, and holds', () => {
   })
 })
 
-// ⭐ A PULL IN A REPOSITORY RUNS WITH NO RENAME INDEX (its stand-in has none), so where a page was is read
-// from this copy's item identity as it stood before the pull merged the pulled document's in (`priorItems`).
-// ⛔ Until 2026-11-05 a moved held page's files were pruned there, and a moved route took its `mode`'s form.
-describe('in a repository, where a pull has no rename index', () => {
-  const pullAsInARepository = (doc, before) => {
-    rmSync(join(dir, '.uniweb', 'pull-index.json'), { force: true })
-    return siteContentDocumentToProject({ document: structuredClone(doc), siteRoot: dir, prune: true, priorItems: collectUnitUuids(before) })
-  }
-
-  it('⭐ a page the app moves where its files cannot hold it is held, and keeps its files where they are', async () => {
+// Where a page was is read from this copy's sync state as it stood before the pull merged the pulled document's
+// in (`priorItems`). ⛔ Until 2026-11-05 a moved held page's files were pruned, and a moved route took its
+// `mode`'s form.
+describe('a page the app moves is known by what this copy last synced', () => {
+  it('⭐ one its files cannot hold where it is put is held, and keeps its files where they are', async () => {
     const doc = await synced()
-    const before = structuredClone(doc)
     attach(doc, '/guide', detach(doc, '/docs'))
     attach(doc, '/guide', detach(doc, '/home'))
-    const report = pullAsInARepository(doc, before)
+    const report = pull(doc)
     expect(report.held.map((h) => h.route).sort()).toEqual(['guide/docs', 'guide/home'])
     expect(changed()).toEqual([])
   })
 
-  it('a route the app moves keeps its form, stored in either spelling', async () => {
+  it('one that moves keeps its form, stored in either spelling', async () => {
     const doc = await synced()
-    const before = structuredClone(doc)
     at(doc, '/guide/topics').rec.mode = 'folder'
     attach(doc, '', detach(doc, '/guide/topics'))
-    const report = pullAsInARepository(doc, before)
+    const report = pull(doc)
     expect(report.held).toEqual([])
     expect(has('pages/topics/folder.yml')).toBe(true)
     expect(has('pages/topics/routing.md')).toBe(true)
@@ -266,7 +262,7 @@ describe('in a repository, where a pull has no rename index', () => {
     expect(has('pages/guide/topics')).toBe(false)
   })
 
-  it('CONTROL — the same moves with the rename index, as a pull outside a repository has it', async () => {
+  it('one held and one that moves, in the same pull', async () => {
     const doc = await synced()
     attach(doc, '/guide', detach(doc, '/docs'))
     at(doc, '/guide/topics').rec.mode = 'folder'
@@ -282,7 +278,7 @@ describe('in a repository, where a pull has no rename index', () => {
 it('a fresh clone writes each atomic-parent in folder mode and each atomic page as an `.md` file', async () => {
   const doc = await synced()
   rmSync(join(dir, 'pages'), { recursive: true, force: true })
-  rmSync(join(dir, '.uniweb'), { recursive: true, force: true })
+  items = null
   pull(doc)
   expect(has('pages/guide/folder.yml')).toBe(true)
   expect(has('pages/guide/page.yml')).toBe(false)
@@ -294,13 +290,7 @@ it('a fresh clone writes each atomic-parent in folder mode and each atomic page 
 // ⭐ THE APP'S SWITCH ON AN EMPTY PAGE: a page with no section and no child page
 // is made an atomic-parent, or regular again. Nothing has to be converted: its config takes the other name.
 describe("the app's switch on an empty page", () => {
-  const withEmpty = async (config) => {
-    put({ ...TREE, ...config })
-    spawnSync('git', ['init', '-q'], { cwd: dir })
-    const doc = withUuids(await siteProjectToDocument(dir))
-    siteContentDocumentToProject({ document: structuredClone(doc), siteRoot: dir, prune: true })
-    return doc
-  }
+  const withEmpty = (config) => synced({ ...TREE, ...config })
 
   it('⭐ an empty regular page made an atomic-parent: its `page.yml` becomes its `folder.yml`, as written', async () => {
     const doc = await withEmpty({ 'pages/notes/page.yml': 'title: Notes\nlabel: My notes\n' })

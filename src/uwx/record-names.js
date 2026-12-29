@@ -1,5 +1,5 @@
 // ⭐ A RECORD GIVEN ANOTHER IDENTIFIER IN THE APP TAKES IT IN THE FILES TOO: its file, and what its
-// translations are kept under, as a page renamed there moves its file (`site-project.js::placeByUuid`).
+// translations are kept under, as a page renamed there takes its directory with it (`page-moves.js`).
 //
 // A record is named by its entry in the site's folder. A project keeps that name as its file's
 // (`site/record-file.js`), and a push states it, so a file left with the name it had sends that name
@@ -10,12 +10,12 @@
 // address back (measured on a local backend, a day after the owner changed it). It also wrote every
 // reference to that record by its new name, which no file here had.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { basename, dirname, extname, join, relative, sep } from 'node:path'
-import { FREEFORM_MANIFEST } from '../i18n/locales.js'
 import { buildFreeformRecordPath } from '../i18n/freeform.js'
 import { schemaForPoolDirs } from '../site/entity-pool.js'
-import { jsonObjectText, localesDir, topLevelKeyOrder } from './locale-sync.js'
+import { localesDir } from './locale-sync.js'
+import { fileKey, moveFiles, moveWholeTranslations, renameTranslatedPlaces } from './followed-translations.js'
 
 const RECORD_EXTENSIONS = ['.md', '.yml', '.yaml', '.json']
 
@@ -76,34 +76,15 @@ export function followRecordNames({ siteRoot, recordsRoot, wanted }) {
 
 const stemOf = (path) => join(dirname(path), basename(path, extname(path)))
 
-function fileKey(path) {
-  const { dev, ino } = statSync(path)
-  return `${dev}:${ino}`
-}
-
 /** The record files there with this name, whatever their format: `stem` is the path without its extension. */
 export const recordFilesNamed = (stem) => RECORD_EXTENSIONS.map((ext) => stem + ext).filter((path) => existsSync(path))
 
 // The file of a record that has this name and is not leaving it.
 const holderOf = (stem, leaving) => recordFilesNamed(stem).find((path) => !leaving.has(fileKey(path))) ?? null
 
-// Each file steps aside first where a name is still held by one that is leaving it: two records that
-// trade names, or one whose name changes only in case, on a disk that tells no case apart.
-function moveFiles(moves) {
-  const crowded = moves.some((m) => existsSync(m.to))
-  const from = moves.map((m, i) => {
-    if (!crowded) return m.from
-    const aside = join(dirname(m.from), `.${i}-${basename(m.from)}`)
-    renameSync(m.from, aside)
-    return aside
-  })
-  moves.forEach((m, i) => renameSync(from[i], m.to))
-}
-
 // A record's translations are kept under its place, `<directory>/<name>`: an entry's override for one
 // record (`locales/records/{locale}.json`), what a pull keeps for the push to send back
-// (`locales/records/_kept.json`), and a text translated as a whole, in a file of its own
-// (`locales/freeform/{locale}/records/…`) with the source it was made from (`.manifest.json`).
+// (`locales/records/_kept.json`), and a text translated as a whole (`locales/freeform/{locale}/records/…`).
 function followTranslations({ siteRoot, recordsRoot, moves }) {
   const places = new Map()
   const bodies = new Map()
@@ -116,60 +97,6 @@ function followTranslations({ siteRoot, recordsRoot, moves }) {
     if (bodyWas && bodyNow) bodies.set(bodyWas, bodyNow)
   }
 
-  const recordsDir = localesDir(siteRoot, 'records')
-  for (const name of filesIn(recordsDir)) {
-    if (name.endsWith('.json')) editJson(join(recordsDir, name), (key, value) => [places.get(key) ?? key, atPlaces(value, places)])
-  }
-
-  const freeform = join(localesDir(siteRoot), 'freeform')
-  for (const locale of filesIn(freeform)) {
-    const dir = join(freeform, locale)
-    const held = [...bodies].filter(([was]) => existsSync(join(dir, was)))
-    const leaving = new Set(held.map(([was]) => fileKey(join(dir, was))))
-    // One that a file of another record is in the way of stays: the pull writes that place itself.
-    const moved = held.filter(([, now]) => !existsSync(join(dir, now)) || leaving.has(fileKey(join(dir, now))))
-    if (!moved.length) continue
-    for (const [, now] of moved) mkdirSync(dirname(join(dir, now)), { recursive: true })
-    moveFiles(moved.map(([was, now]) => ({ from: join(dir, was), to: join(dir, now) })))
-    const names = new Map(moved)
-    editJson(join(dir, FREEFORM_MANIFEST), (key, value) => [names.get(key) ?? key, value])
-  }
-}
-
-// A translation entry with the places it names moved: an override's, and an outdated row's.
-function atPlaces(entry, places) {
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry
-  const out = { ...entry }
-  for (const part of ['overrides', 'outdated']) {
-    const map = entry[part]
-    if (map && typeof map === 'object' && Object.keys(map).some((key) => places.has(key))) {
-      out[part] = Object.fromEntries(Object.entries(map).map(([key, value]) => [places.get(key) ?? key, value]))
-    }
-  }
-  return out
-}
-
-function filesIn(dir) {
-  try {
-    return readdirSync(dir)
-  } catch {
-    return []
-  }
-}
-
-// Rewrite a JSON object's entries in their order, only where one changed.
-function editJson(path, edit) {
-  let text
-  let data
-  try {
-    text = readFileSync(path, 'utf8')
-    data = JSON.parse(text)
-  } catch {
-    return // absent, or not ours to repair
-  }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return
-  const order = topLevelKeyOrder(text).filter((key) => key in data)
-  const next = order.map((key) => edit(key, data[key]))
-  const same = next.every(([key, value], i) => key === order[i] && JSON.stringify(value) === JSON.stringify(data[key]))
-  if (!same) writeFileSync(path, jsonObjectText(next))
+  renameTranslatedPlaces(localesDir(siteRoot, 'records'), (place) => places.get(place))
+  moveWholeTranslations(siteRoot, (body) => bodies.get(body))
 }
