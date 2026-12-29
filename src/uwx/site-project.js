@@ -1572,11 +1572,7 @@ function followAddresses(siteRoot, addressNow) {
     })
     if (now.some(([locale, routes]) => routes !== routeTranslations[locale])) next.routeTranslations = without(Object.fromEntries(now.filter(([, routes]) => routes !== undefined)))
   }
-  const branches = Array.isArray(i18n.exclude) ? i18n.exclude.map((branch) => [branch, `/${String(branch).replace(/^\/+|\/+$/g, '')}`]) : []
-  if (branches.some(([, route]) => moved(route))) {
-    const now = branches.map(([branch, route]) => (!moved(route) ? branch : String(branch).startsWith('/') ? addressNow(route) : addressNow(route)?.slice(1))).filter(Boolean)
-    next.exclude = now.length ? now : undefined
-  }
+  if (i18n.exclude !== undefined) next.exclude = branchesNow(i18n.exclude)
   if (stableJson(next) !== stableJson(i18n)) writeSiteConfig(siteRoot, { i18n: without(next) ?? null })
   return next
 }
@@ -1822,8 +1818,8 @@ function prunePagesTree(pages, pagesDir, sourceLocale, report, ctx = null, route
     const place = ctx?.places?.get(record) ?? { kind: 'folder', dir: join(pagesDir, pageDirName(record, sourceLocale)) }
     if (place.kind === 'md') incomingFiles.add(basename(place.file))
     else if (place.kind === 'twice') {
-      incomingDirs.add(basename(place.dir))
-      incomingFiles.add(basename(place.file))
+      for (const dir of place.dirs) incomingDirs.add(basename(dir))
+      for (const file of place.files) incomingFiles.add(basename(file))
     } else incomingDirs.add(place.mount ? place.mount.segment : place.kind === 'folder' ? basename(place.dir) : pageDirName(record, sourceLocale))
     // Left alone by pass 1 — and an `.md` page has nothing below it — so nothing of it is pruned.
     if (place.kind !== 'folder') continue

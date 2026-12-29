@@ -33,6 +33,8 @@ import { siteSourceLocale } from './source-locale.js'
 import { siteSelfScope, refuseOrgOption } from './self-scope.js'
 import { stampUnitUuids, collectUnitUuids, computeUnitHashes } from './site-diff.js'
 import { leaveHeldOut } from './held-units.js'
+import { pagesHeldTwice } from './page-files.js'
+import { routeOfUnit } from './page-moves.js'
 import { emitEntitySyncPackage } from './entity-document.js'
 import { recordQueriesShown } from './shown-records.js'
 import { isLocalAssetPath } from '../site/assets.js'
@@ -741,7 +743,16 @@ export async function emitSyncPackages(siteRoot, opts = {}) {
   // by `$ref`, and the backend refused a reference to a record the package does not carry
   // (measured 2026-09-26); sent, it would be a second record. A pull writes it back.
   const refusals = [...(col.refusals || [])]
+  // ⭐ Two folders for one page are said as that. ⛔ Until 2026-12-29 they were two sections with the id `page.yml`.
+  const heldTwice = sameId.some((path) => /\/(page|folder)\.yml$/.test(path)) ? pagesHeldTwice(siteRoot) : []
+  for (const { at } of heldTwice) {
+    refusals.push(
+      `${at[0]}: the files hold this page twice, in ${at.map((path) => `\`${path}\``).join(' and in ')}. A number orders a page and never ` +
+        'names it. Rename one, or move what it holds into the other and remove it.'
+    )
+  }
   for (const path of sameId) {
+    if (heldTwice.some(({ route }) => routeOfUnit(path).startsWith(`${route}/`))) continue
     refusals.push(
       `${path}: two sections of this page have the id \`${basename(path, '.md')}\`, as \`1-name.md\` and \`name.md\` do. ` +
         'A section is named by its file, without the number. Rename one.'

@@ -623,3 +623,31 @@ describe('⭐ a picture the site shows keeps its file', () => {
     expect(Object.keys(readBackendState(dir, BACKEND).assets).sort()).toEqual(['pages/guide/screen.svg'])
   })
 })
+
+describe('a page the files hold in two folders', () => {
+  // ⛔ Until 2026-12-29 a pull of such a project stopped on a TypeError, whatever the app had changed.
+  const again = { 'pages/5-about/page.yml': 'title: About too\n', 'pages/5-about/1-more.md': text('More, too') }
+  for (const [what, act] of [
+    ['is edited there', (doc) => { at(doc, 'about').title = { en: 'Us' } }],
+    ['is renamed there', (doc) => { at(doc, 'about').slug = { en: 'company' } }],
+    ['is deleted there', (doc) => remove(doc, at(doc, 'about'))],
+    ['is deleted, and another given its address', (doc) => { remove(doc, at(doc, 'about')); at(doc, 'contact').slug = { en: 'about' } }],
+  ]) {
+    it(`stays as it is in both when it ${what}, and the pull goes on to the rest`, async () => {
+      put(SITE)
+      const doc = await push()
+      const before = structuredClone(doc)
+      put(again)
+      act(doc)
+      at(doc, 'guide').title = { en: 'The guide' }
+      const { leftAlone } = pull(doc, before)
+      for (const rel of ['pages/2-about/page.yml', 'pages/2-about/2-more.md', 'pages/2-about/team.svg', 'pages/2-about/_draft.md']) expect(read(rel), rel).toBe(SITE[rel])
+      // The words of a page under it are in one place: there, or at the new address, written with the page.
+      expect(filesIn('pages').filter((f) => /\/(1-)?list\.md$/.test(f))).toHaveLength(1)
+      everyPictureIsThere()
+      for (const rel of Object.keys(again)) expect(read(rel), rel).toBe(again[rel])
+      expect(config('pages/guide/folder.yml').title).toBe('The guide')
+      if (at(doc, 'about')) expect(leftAlone).toContain('about')
+    })
+  }
+})

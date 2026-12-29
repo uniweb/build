@@ -27,12 +27,13 @@
 // (`tests/uwx-page-files.test.js`).
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { dirname, join, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import yaml from 'js-yaml'
 import { YAML_OPTIONS } from '../utils/yaml-schema.js'
 import { isIgnoredFolder } from '../utils/content-files.js'
 import { extractH1, folderContentMode, folderModePageFiles, layerMountedFolder, parseNumericPrefix, prettifySlug } from '../site/content-collector.js'
 import { mountEntriesOf } from '../site/mount-entries.js'
+import { siteContentDirs } from './site-dirs.js'
 import { unwrapLocalized } from './backfill.js'
 import { isProseMirrorDoc } from './locale-sync.js'
 
@@ -111,7 +112,8 @@ const isDirectory = (p) => {
  *   its config layered from `mount.stub` over `mount.mounted`, each `folderConfigOf` with its folder;
  * - `{ kind: 'mounted', segment }`: a route under a read-only mount, left alone; its own route, which is
  *   one of the site's pages in the order of the others, with its `config`, layered the same way;
- * - `{ kind: 'twice', dir, file }`: a route the files give two pages for, left alone.
+ * - `{ kind: 'twice', dirs, files }`: a route the files give two pages for, `1-about/` and `2-about/`, or a folder
+ *   and a file of one name, each left alone.
  *
  * @param {object|null} siteYml - the parsed `site.yml`
  * @param {string} pagesDir - the site's pages directory (`siteContentDirs`)
@@ -148,8 +150,10 @@ export function sitePageFiles(siteYml, pagesDir, { seen = null, siteRoot = null,
   const put = (route, place) => {
     const had = places.get(route)
     if (!had) return places.set(route, place)
-    // A file and a folder of one name: both stay, as the push sends both.
-    places.set(route, { kind: 'twice', dir: had.kind === 'folder' ? had.dir : place.dir, file: had.kind === 'md' ? had.file : place.file })
+    // Every one stays, as the push sends every one. ⛔ Until 2026-12-29 one was taken for a file and the other for a
+    // folder, whatever they were, and a pull of a project with two folders for a page stopped on a TypeError.
+    const of = (kind, path) => [had, place].flatMap((one) => (one.kind === 'twice' ? one[path + 's'] : one.kind === kind ? [one[path]] : []))
+    places.set(route, { kind: 'twice', dirs: of('folder', 'dir'), files: of('md', 'file') })
   }
   // `ownMode`: the mode a level is read in when its parent decided it — a writable mount's folder, read
   // in the mode its route gives its pages, never by its own config alone.
@@ -217,8 +221,8 @@ export function sitePageFiles(siteYml, pagesDir, { seen = null, siteRoot = null,
   }
   for (const [route, place] of places) {
     if (place.kind === 'twice') {
-      hold(place.dir)
-      hold(dirname(place.file))
+      place.dirs.forEach(hold)
+      place.files.forEach((file) => hold(dirname(file)))
     } else if (place.kind === 'md' && !seen?.has(route)) hold(place.dir)
   }
   return {
@@ -233,6 +237,28 @@ export function sitePageFiles(siteYml, pagesDir, { seen = null, siteRoot = null,
     writable: writableMounts,
     holds: (dir) => holding.has(dir),
   }
+}
+
+/**
+ * The pages a site's files hold twice, each by its route (`docs/start`), with every folder or file that is it, from the
+ * site's folder. A number orders a page and never names it, so `1-about/` and `2-about/` are one page. The one above
+ * says it for the pages under it.
+ *
+ * @param {string} siteRoot
+ * @returns {Array<{ route: string, at: string[] }>}
+ */
+export function pagesHeldTwice(siteRoot) {
+  const siteYml = readYaml(join(siteRoot, 'site.yml'))
+  const { pagesDir } = siteContentDirs(siteRoot, siteYml)
+  const files = sitePageFiles(siteYml, pagesDir, { siteRoot, writable: mountEntriesOf(siteYml.paths).map(([segment]) => segment) })
+  const at = (path) => relative(siteRoot, path).split(sep).join('/')
+  const out = []
+  for (const route of files.routes()) {
+    const place = files.page(route)
+    if (place?.kind !== 'twice' || out.some((above) => route.startsWith(above.route + '/'))) continue
+    out.push({ route, at: [...place.dirs.map((dir) => `${at(dir)}/`), ...place.files.map(at)] })
+  }
+  return out
 }
 
 // ⭐ A folder-mode `.md` page's frontmatter holds its page's settings (`site/page-settings.js`): its title,

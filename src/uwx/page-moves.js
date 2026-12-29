@@ -177,7 +177,8 @@ export function followPageMoves({ siteRoot, pagesDir, pages, files, items, sourc
     const out = new Set()
     for (const { here } of moves.values()) {
       const uuid = here && pageAt.get(here)
-      if (!deleted(uuid) || !placeOf(here) || files.holds(pathOf(placeOf(here)))) continue
+      const place = deleted(uuid) && placeOf(here)
+      if (!place || place.kind === 'twice' || files.holds(pathOf(place))) continue
       const under = files.routes().filter((route) => isIn(route, routeOfUnit(here))).map((route) => known.get(route))
       if (under.every((one) => moves.has(one) || deleted(one))) out.add(uuid)
     }

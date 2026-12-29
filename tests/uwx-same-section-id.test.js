@@ -32,6 +32,21 @@ describe('two sections of one page with one id', () => {
     expect(later.refusals).toHaveLength(first.refusals.length)
   })
 
+  it('⭐ two folders for one page are refused as that, named, and once for what is in them', async () => {
+    for (const [folder, title] of [['1-about', 'About'], ['2-about', 'About too']]) {
+      for (const page of [folder, `${folder}/team`]) {
+        mkdirSync(join(dir, 'pages', page), { recursive: true })
+        writeFileSync(join(dir, 'pages', page, 'page.yml'), `title: ${title}\n`)
+        writeFileSync(join(dir, 'pages', page, 'intro.md'), `---\ntype: Section\n---\n\n# ${title}\n`)
+      }
+    }
+    writeFileSync(join(dir, 'pages/home/hero.md'), '---\ntype: Section\n---\n\nOne more line.\n')
+    const { refusals } = await emit()
+    expect(refusals).toHaveLength(2)
+    expect(refusals[0]).toMatch(/^pages\/1-about\/: the files hold this page twice, in `pages\/1-about\/` and in `pages\/2-about\/`\./)
+    expect(refusals[1]).toMatch(/^pages\/home\/hero\.md: two sections of this page have the id `hero`/)
+  })
+
   it('CONTROL — the file alone, or with another name, is sent', async () => {
     expect((await emit()).refusals).toEqual([])
     writeFileSync(join(dir, 'pages/home/2-more.md'), '---\ntype: Section\n---\n\nOne more line.\n')
