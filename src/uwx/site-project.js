@@ -1553,17 +1553,31 @@ function localizedTargets(slug, sourceLocale, ctx) {
   )
 }
 
-// ⭐ WHAT `site.yml`'s `i18n:` SAYS OF A PAGE BY ITS ADDRESS FOLLOWS THE PAGE: its address in each language
-// (`routeTranslations`), and a branch the site doesn't translate (`exclude`). It is in the files alone, so nobody
-// else would. ⛔ Until 2026-12-29 a page renamed in the app had its new address written beside its old one, both
-// with the one French address, which a page made later at the old one would then take.
+// ⭐ WHAT `site.yml` SAYS OF A PAGE BY ITS ADDRESS FOLLOWS THE PAGE: in `i18n:`, its address in each language
+// (`routeTranslations`) and a branch the site doesn't translate (`exclude`); in `agents:`, a branch it keeps from
+// agents (`exclude`). A pull leaves both keys as the files have them, so nobody else would. ⛔ Until 2026-12-29 a
+// page renamed in the app had its new address written beside its old one, both with the one French address, which a
+// page made later at the old one would then take, and it was no longer kept from agents.
+// ⚠️ `services.search.exclude.routes` names branches too and doesn't follow: a pull writes `services:` as the site
+// has it, so the old address would be back with the next one, until a push.
 function followAddresses(siteRoot, addressNow) {
-  const i18n = readAuthoredYaml(join(siteRoot, 'site.yml'))?.i18n
-  if (!isPlainRecord(i18n)) return i18n
+  const { i18n, agents } = readAuthoredYaml(join(siteRoot, 'site.yml')) ?? {}
   const moved = (route) => addressNow(route) !== route
-  const next = { ...i18n }
   // What is left with nothing goes, since an empty map can't be edited into the file (`editYamlText`).
   const without = (map) => (Object.values(map).some((value) => value !== undefined) ? map : undefined)
+  // A list of branches, each by the address it has now; the same list where none moved.
+  const branchesNow = (list) => {
+    const branches = Array.isArray(list) ? list.map((branch) => [branch, `/${String(branch).replace(/^\/+|\/+$/g, '')}`]) : []
+    if (!branches.some(([, route]) => moved(route))) return list
+    const now = branches.map(([branch, route]) => (!moved(route) ? branch : String(branch).startsWith('/') ? addressNow(route) : addressNow(route)?.slice(1))).filter(Boolean)
+    return now.length ? now : undefined
+  }
+  if (isPlainRecord(agents)) {
+    const exclude = branchesNow(agents.exclude)
+    if (exclude !== agents.exclude) writeSiteConfig(siteRoot, { agents: without({ ...agents, exclude }) ?? null })
+  }
+  if (!isPlainRecord(i18n)) return i18n
+  const next = { ...i18n }
   const { routeTranslations } = i18n
   if (isPlainRecord(routeTranslations)) {
     const now = Object.entries(routeTranslations).map(([locale, routes]) => {

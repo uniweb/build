@@ -447,6 +447,23 @@ describe('⭐ what names the page follows it', () => {
     expect(read('site.yml')).toBe(empty['site.yml'])
   })
 
+  it('⭐ a branch the site keeps from agents, which would be open to them under its new address', async () => {
+    const AGENTS = (more) => ({ 'site.yml': `${SITE['site.yml']}agents:\n${more}` })
+    await whenTheOwner((doc) => {
+      at(doc, 'about').slug.en = 'company'
+      remove(doc, at(doc, 'contact'))
+    }, AGENTS('  # not for them\n  exclude: [/about/jobs, contact, /guide]\n  knowledge: true\n'))
+    expect(config('site.yml').agents).toEqual({ exclude: ['/company/jobs', '/guide'], knowledge: true })
+    expect(read('site.yml')).toContain('  # not for them\n')
+    // CONTROL: one that says yes or no names no page, and one whose pages stay is left as it is written.
+    for (const said of ['agents: false\n', 'agents: { exclude: [ /contact ] }\n']) {
+      rmSync(join(dir, 'pages'), { recursive: true })
+      rmSync(join(dir, 'sync.json'))
+      await whenTheOwner((doc) => { at(doc, 'about').slug.en = 'company' }, { 'site.yml': SITE['site.yml'] + said })
+      expect(read('site.yml')).toContain(said)
+    }
+  })
+
   it('a mount’s, too', async () => {
     const files = {
       'site.yml': `${SITE['site.yml']}languages: [en, fr]\ni18n:\n  exclude: [/docs/api]\npaths:\n  pages/docs: manual\n`,
