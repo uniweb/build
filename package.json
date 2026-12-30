@@ -1,6 +1,6 @@
 {
   "name": "@uniweb/build",
-  "version": "1.29.21",
+  "version": "1.29.22",
   "description": "Build tooling for the Uniweb Component Web Platform",
   "type": "module",
   "exports": {
