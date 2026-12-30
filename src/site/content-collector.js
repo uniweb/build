@@ -1122,6 +1122,23 @@ function warnOfListedNamesThatMatchNothing(pageNames, parsed, dirPath) {
 }
 
 /**
+ * Two directories that differ by their number alone are one page. A `pages:` list that names it keeps one of the two,
+ * so the other is on no page and in no push, and until 2026-12-30 nothing said so. Without a list both are pages at one
+ * address, and a push refuses them.
+ */
+function warnOfPagesHeldTwice(folders, dirPath, siteRoot) {
+  const held = new Map()
+  for (const { name, dirName } of folders) held.set(name, [...(held.get(name) ?? []), dirName])
+  for (const [name, dirs] of held) {
+    if (dirs.length < 2) continue
+    console.warn(
+      `[content-collector] ${relative(siteRoot, dirPath)} holds the page "${name}" in ${dirs.length} directories: ${dirs.join(', ')}. ` +
+        'A number orders a page and never names it. Rename one, or move what it holds into the other and remove it.'
+    )
+  }
+}
+
+/**
  * Apply wildcard-aware ordering to a list of named items.
  *
  * - strict: listed items first in listed order, then unlisted (all items returned)
@@ -2232,6 +2249,7 @@ async function collectPagesRecursive(dirPath, parentRoute, siteRoot, orderConfig
   // A level's folders in the order every lane reads them in (`compareFolders`): `order:`, then the
   // number a folder's name starts with, then its name.
   pageFolders.sort(compareFolders)
+  warnOfPagesHeldTwice(pageFolders, dirPath, siteRoot)
 
   // Apply ordering: pages: (wildcard-aware) > order: [array] (backward compat) > default
   let orderedFolders

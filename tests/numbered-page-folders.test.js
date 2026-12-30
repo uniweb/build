@@ -103,6 +103,26 @@ describe('⭐ a page folder\'s number orders it and never names it', () => {
     expect(warned.join('\n')).toMatch(/the page order lists "2-about", and no page is called that: its name has no number, "about"/)
   })
 
+  it('⭐ two directories that differ by their number alone are one page, and both are named, whatever a list keeps', async () => {
+    for (const siteYml of ['index: home\n', 'pages: [home, about]\n', 'pages: [home, about, ...]\n']) {
+      numbered(siteYml)
+      w('site/pages/5-about/page.yml', 'title: About, again\n')
+      w('site/pages/5-about/more.md', '# More\n')
+      const { warned } = await quietly(() => collectSiteContent(site(), {}))
+      const said = warned.filter((line) => /holds the page/.test(line))
+      expect(said, siteYml).toHaveLength(1)
+      expect(said[0]).toMatch(/pages holds the page "about" in 2 directories: 2-about, 5-about\. A number orders a page and never names it\./)
+    }
+  })
+
+  it('CONTROL — with one directory for each page nothing is said, one of the same name elsewhere included', async () => {
+    numbered()
+    w('site/pages/10-contact/about/page.yml', 'title: About this page\n')
+    w('site/pages/10-contact/about/body.md', '# About\n')
+    const { warned } = await quietly(() => collectSiteContent(site(), {}))
+    expect(warned.join('\n')).not.toMatch(/holds the page/)
+  })
+
   it('with no `index:`, the homepage is the page that comes first: a numbered folder before the rest', async () => {
     w('site/site.yml', 'name: S\n')
     w('site/pages/about/page.yml', 'title: About\n')
