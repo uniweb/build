@@ -138,6 +138,8 @@ describe('a language\'s projections', () => {
     const records = await recordsOf(blogSite())
     expect(searchFiles(blogSite({ config: { search: false } }), records)).toEqual([])
     expect(agentFiles(blogSite({ config: { agents: false } }), records)).toEqual([])
+    // A site kept out of search engines whole: every page of it is one that says so.
+    expect(agentFiles(blogSite({ config: { seo: { noindex: true } } }), records)).toEqual([])
     expect(agentFiles(blogSite({ config: { agents: { markdown: false } } }), records).map((file) => file.kind)).toEqual(['index'])
   })
 
